@@ -31,7 +31,15 @@ dicer vm add vm --ssh-key "$(cat ~/.ssh/id_ed25519.pub)"
 
 The API takes the same list as `ssh_keys` in the create request.
 
-Importing keys from a GitHub profile (`github_user` in the config, `--import-user` on `dicer vm add`) is accepted but not implemented yet; list the keys in `ssh_keys` instead.
+## From GitHub
+
+`github_user` in the config adds a GitHub user's public keys, from `https://github.com/USER.keys`, to every VM. `dicer new --github USER` writes it. For one VM, `--import-user USER` on `dicer vm add` (`import_user` in the API) adds another user's keys:
+
+```bash
+dicer vm add vm --import-user octocat
+```
+
+The keys are fetched when the VM is created and cached for 5 minutes per user. Keys listed more than once (same type and key data) are added once. If GitHub cannot be reached or the user does not exist, the daemon logs a warning and creates the VM without those keys. An invalid user name in `import_user` is rejected with 400.
 
 ## With userdata
 

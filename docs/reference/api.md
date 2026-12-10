@@ -100,7 +100,8 @@ Every field is optional; an empty body creates a VM with the group's defaults.
 - `userdata` replaces the group's userdata.
 - `ssh_keys` are added to the config's `ssh_keys`.
 - `network.mode` is `native` (the group's networking) or `none` (no network device). `allow` and `drop` replace the group's lists; leaving them out inherits the group's, and `[]` clears them.
-- `disk_image` must be empty. `import_user` and `gpu_count` are accepted and ignored.
+- `import_user` adds a GitHub user's public keys. An invalid user name returns 400; if the keys cannot be fetched, the VM is created without them. See [SSH access to VMs](/docs/reference/ssh#from-github).
+- `disk_image` must be empty. `gpu_count` is accepted and ignored.
 
 Hostnames are `GROUP-N` and cannot be chosen. The response is 201:
 

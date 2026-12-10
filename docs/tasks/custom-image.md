@@ -53,7 +53,17 @@ config:
 
 The daemon pulls the image into containerd (namespace `dicer`) and unpacks it into the devmapper snapshotter when the host group is prepared at start-up. An image that is already unpacked is not pulled again, so push a new tag for each change, or remove the old image with `sudo dicer image remove REF` before restarting the daemon.
 
-The daemon pulls anonymously over HTTPS. Registries that need credentials or plain HTTP are not supported; the `insecure_registry` config key is accepted but has no effect.
+The daemon pulls anonymously over HTTPS. Registries that need credentials are not supported.
+
+For a registry with a self-signed certificate or plain HTTP, list it in `insecure_registry` as `host[:port]`, the way it appears in image references, or set `insecure_registry: true` for every registry:
+
+```yaml
+config:
+  insecure_registry: ["registry.lan:5000"]
+  image: registry.lan:5000/dicer-nginx:1
+```
+
+Pulls from those registries try HTTPS without certificate checks, then plain HTTP. The daemon writes a containerd `hosts.toml` for each of them under `/var/lib/dicer/registry-hosts/` and uses that directory for their pulls, so containerd's own registry config in `/etc/containerd/certs.d` is not read for them.
 
 ## Rebuilding the base images
 

@@ -49,9 +49,9 @@ All fields live under `config:`.
 | `graceful_shutdown` | `true` | Ask guests to shut down when the daemon stops or a VM is deleted. `false` stops them at once. |
 | `shutdown_timeout` | `1m` | How long a guest may take to shut down before it is killed. A Go duration (`90s`, `2m`) or a number of seconds. |
 | `ssh_keys` | | SSH public keys added to the default user of every VM. |
+| `github_user` | | GitHub user whose public keys (`https://github.com/USER.keys`) are added to every VM. See [SSH access to VMs](/docs/reference/ssh#from-github). |
+| `insecure_registry` | `false` | Registries to pull images from over HTTPS without certificate checks, or over plain HTTP: `true` for every registry, or a list of `host[:port]`. See [Build a custom image](/docs/tasks/custom-image). |
 | `api` | | API listener, see below. |
-
-The fields `github_user` and `insecure_registry` are accepted but have no effect.
 
 ## Host group fields
 
@@ -59,13 +59,14 @@ The fields `github_user` and `insecure_registry` are accepted but have no effect
 |---|---|---|
 | `name` | | Letters, digits and `-`. Prefix of VM hostnames (`vm-1`). Must be unique. |
 | `count` | `1` | VMs the daemon creates at start-up, named `NAME-1` to `NAME-N`. `0` creates VMs only through the API. |
+| `persistent` | `true` | Whether the `count` VMs keep their disks across daemon restarts. With `false` they are removed when they stop or the daemon exits, and created again at the next start. API-created VMs take `persistent` from the request. |
 | `max_count` | `0` | Most VMs the group may hold. `0` means no limit. |
 | `vcpu` (alias `cpus`) | `2` | vCPUs per VM, and the most a VM in the group can be given. |
 | `ram_gb`, `ram_mb`, `ram_bytes` | 4 GiB | RAM per VM, and the most a VM can be given. `ram_bytes` wins over `ram_mb`, which wins over `ram_gb`. |
 | `image` | top-level `image` | Image for this group. |
 | `userdata` | | Script run as root on each VM's first boot. See [Userdata](/docs/tasks/userdata). |
 | `userdata_file` | | File holding the userdata, read each time a VM is created. Overrides `userdata`. |
-| `dns_servers` | `8.8.8.8`, `1.1.1.1` | DNS servers for the VMs. |
+| `dns_servers` | `8.8.8.8`, `1.1.1.1` | DNS servers for the VMs. `dicer new --dns IP` (repeatable) sets them. |
 | `network` | bridge mode | See below and [Networking](/docs/reference/networking). |
 | `ca` | | CA certificates the VMs trust. See [Custom Certificate Authority](/docs/reference/ca-trust). |
 | `proxy` | | Run the egress proxy for the group. See [Proxy](/docs/proxy/overview). |
@@ -74,7 +75,6 @@ Accepted for compatibility, with no effect:
 
 - `storage`: only `devmapper` (or `image`, treated the same) is accepted. See [Storage](/docs/storage/overview).
 - `storage_size`: every disk has the devmapper `base_image_size`.
-- `persistent`: VMs created at start-up are always persistent; for API-created VMs the request decides.
 - `gpu_count`: logged as unsupported.
 
 ## network

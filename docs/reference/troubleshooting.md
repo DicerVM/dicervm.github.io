@@ -35,7 +35,7 @@ Read the serial console log. A VM created with `?wait=agent` (or `dicer vm add -
 
 ## SSH does not connect
 
-`dicer shell` and `dicer vm exec` do not need SSH and help find out why. Check that the key is in `ssh_keys` (keys from `github_user` are not imported), and that the client has a route to the VM: from another machine, see `dicer vm route`. In macvtap mode the host itself cannot reach VMs.
+`dicer shell` and `dicer vm exec` do not need SSH and help find out why. Check that the key is in `ssh_keys` or the GitHub profile named by `github_user` or `--import-user` (the daemon logs a warning when it cannot fetch one), and that the client has a route to the VM: from another machine, see `dicer vm route`. In macvtap mode the host itself cannot reach VMs.
 
 ## Out of disk space
 

@@ -217,8 +217,9 @@ See [Give your agent its own computer](/docs/getting-started/agent-computer), or
 
 - `--find-ssh-keys` (on by default): the public keys in `~/.ssh/*.pub`
 - `--ssh-key KEY`: a key, or a path to a `.pub` file
+- `--github USER`: the keys of a GitHub user, fetched when each VM is created
 
-They are written to the config as `ssh_keys`. From the host:
+They are written to the config as `ssh_keys` and `github_user`. From the host:
 
 ```bash
 ssh ubuntu@192.168.137.2

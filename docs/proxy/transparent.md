@@ -6,7 +6,7 @@
 
 * A host group in isolated mode whose rules leave only the proxy reachable, as in [Setup](/docs/proxy/linux).
 * The `iptables` package in the guest. The `dicer-systemd` image includes it.
-* For the DNS stub, `dns_servers: ["127.0.0.1"]` on the host group.
+* For the DNS stub, `dns_servers: ["127.0.0.1"]` on the host group (`dicer new --dns 127.0.0.1`).
 
 ```yaml
 config:

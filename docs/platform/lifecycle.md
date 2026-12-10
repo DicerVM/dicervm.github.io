@@ -46,7 +46,7 @@ config:
 
 ### count
 
-* `count: N`: the daemon creates N persistent VMs (`NAME-1` to `NAME-N`) at startup if they do not exist yet.
+* `count: N`: the daemon creates N VMs (`NAME-1` to `NAME-N`) at startup if they do not exist yet. They are persistent unless the group sets `persistent: false`; then they are removed when they stop or the daemon exits, and created again at the next start.
 * `count: 0`: no VMs at startup. VMs are created with `POST /hostgroup/NAME/nodes`.
 
 `max_count` caps how many VMs a group may hold.
