@@ -1,58 +1,38 @@
-<!-- TODO: rewrite for DicerVM -->
+# Run a task in DicerVM
 
-# Run a Task in DicerVM
+Background jobs, scheduled tasks, CI builds and headless agents can each run in a microVM that is created for the job and removed when it ends. This page uses the `dicer` CLI; the same calls are available through the REST API and the SDKs.
 
-If your product needs to run background jobs, cron-style tasks, or headless AI agents in isolated environments, you can launch microVMs on demand and tear them down when the work is done. The `dicer` CLI is the quickest way to try it, and the same calls are available through the REST API and SDKs.
+A task VM has no time limit. Create it as ephemeral (`--rm` on the CLI, `"persistent": false` in the API) so it and its disk are removed as soon as the guest exits.
 
-Use-cases include:
-
-* Background jobs and batch processing as part of a SaaS product
-* Running headless AI coding agents in isolated microVMs
-* Cron jobs, scheduled tasks, and serverless-style functions
-* CI builds or compiling untrusted customer code
-* On-demand IDEs for pull request development or review
-
-There is no limit on how long a task VM runs. It could be 250ms to process a webhook, 48 hours for fine-tuning, or several weeks. Launch task VMs with `--rm` so their disk is discarded as soon as the task exits.
-
-<iframe width="560" height="315" src="https://www.youtube.com/embed/5RjtVM4bvp0?si=2TPpSKn9YXFw_Nnt" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
-
-> Watch a demo of the tutorial to see how fast it is to launch microVMs for one-shot tasks.
-
-## Tutorial
-
-Each task in this tutorial is a short script. It boots, posts a result back to an HTTP endpoint on the host, then exits. DicerVM removes the VM as soon as it does.
-
-### Create a host group for tasks
+## Host group
 
 ```bash
 mkdir -p ~/dicer-tasks && cd ~/dicer-tasks
 
 dicer new task \
-  --min \
-  --net isolated \
   --count 0 \
+  --graceful-shutdown=false \
   --api-port 8081 \
   > tasks.yaml
 ```
 
-* `--min` uses a slimmer image that boots faster. It leaves out the Kernel options needed for Docker and Kubernetes, which one-shot tasks rarely need.
-* `--net isolated` gives each task its own network namespace. A task can reach the internet, but not other VMs. Use `--allow` and `--drop` to restrict where it can connect to.
-* `--count 0` starts with no VMs, so each task is launched on demand. Without it, `dicer new` defaults to one VM, which would start as soon as DicerVM does.
-* `--api-port 8081` keeps this daemon's API separate from any other DicerVM instance on the host, which uses port 8080 by default.
-
-For the fastest launches, add `--storage devmapper` to clone each task's disk from a snapshot. Install DicerVM with `--devmapper` to enable it, which works with a loopback file if you don't have a spare disk. ZFS is just as fast. With the default `image` storage, each task takes a second or two longer to launch.
-
-Start DicerVM:
+* `--count 0` creates no VMs at startup.
+* `--api-port 8081` keeps the API apart from another daemon on port 8080. A second daemon on the same host also needs its own state, run and log directories:
 
 ```bash
-sudo dicer up ./tasks.yaml
+sudo dicer up tasks.yaml \
+  --state-dir /var/lib/dicer-tasks \
+  --run-dir /run/dicer-tasks \
+  --log-dir /var/log/dicer-tasks
 ```
 
-### Collect the results
+With a single daemon, `sudo dicer up tasks.yaml` is enough.
 
-Tasks on an isolated network can't reach the host through their gateway, but they can reach it on its own IP address, just as other machines on your network do. Find it with `hostname -I`.
+The group uses bridge networking, so VMs reach the host at the bridge gateway, `192.168.137.1`.
 
-In a new terminal, save this small HTTP server as `receiver.py`. It prints whatever the tasks send back:
+## Collect results
+
+Save this HTTP server as `receiver.py`. It prints what the tasks send:
 
 ```python
 import http.server
@@ -70,52 +50,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("0.0.0.0", 9000), Handler).serve_forever()
 ```
 
-Run it:
+Run it in another terminal. It listens on every interface; stop it with Ctrl+C when done.
 
 ```bash
 python3 receiver.py
 ```
 
-It listens on every interface, so stop it with `Control+C` once you're done. In a real product, the task would write to your own API, a queue, or object storage instead.
+In a real system the task would write to your API, a queue or object storage.
 
-### Write the task
+## The task
 
-The task is a userdata script that runs once the VM has booted. Save it as `task.sh`, replacing `192.168.1.34` with your host's IP:
+The task is a userdata script, run once after boot. Save it as `task.sh`:
 
 ```bash
 #!/bin/bash
 curl -sS -X POST --data-binary "$(hostname) ran its task. $(uptime)" \
-  http://192.168.1.34:9000/
+  http://192.168.137.1:9000/
 
-sudo reboot
+reboot
 ```
 
-The script ends with `reboot` rather than `poweroff`. Firecracker exits when its guest reboots, and DicerVM then cleans up the VM. A `poweroff` only halts the guest, which leaves the VM running.
+It ends with `reboot`: Firecracker exits when the guest reboots, and the daemon then removes the ephemeral VM.
 
-### Run the task
-
-Point the CLI at the task daemon's API, then launch a task:
+## Run it
 
 ```bash
-export SLICER_URL=http://127.0.0.1:8081
+export DICER_URL=http://127.0.0.1:8081
+export DICER_TOKEN=$(sudo cat /var/lib/dicer-tasks/auth/token)
 
 dicer vm add task --rm --userdata-file ./task.sh
 ```
 
-```
-VM created
-  Hostname: task-1
-  Group:    task
-  Arch:     amd64
-  IP:       172.16.0.2
-  Specs:    2 vCPU, 4GiB RAM, GPUs: 0
-  Persistent: false
-  Duration: 1.698s
+```text
+Hostname: task-1
+IP:       192.168.137.2
 ```
 
-`--rm` makes the VM ephemeral, so its disk is discarded when the task exits.
-
-Now run a batch of five:
+Run a batch:
 
 ```bash
 for i in {1..5}; do
@@ -123,43 +94,24 @@ for i in {1..5}; do
 done
 ```
 
-The receiver prints a line as each task finishes, including the first one you launched:
+The receiver prints a line as each task finishes:
 
-```
+```text
 task-1 ran its task.  09:03:24 up 0 min,  0 users,  load average: 0.00, 0.00, 0.00
 task-2 ran its task.  09:03:29 up 0 min,  0 users,  load average: 0.00, 0.00, 0.00
-task-3 ran its task.  09:03:31 up 0 min,  0 users,  load average: 0.00, 0.00, 0.00
-task-4 ran its task.  09:03:33 up 0 min,  0 users,  load average: 0.00, 0.00, 0.00
-task-5 ran its task.  09:03:34 up 0 min,  0 users,  load average: 0.00, 0.00, 0.00
-task-6 ran its task.  09:03:36 up 0 min,  0 users,  load average: 0.00, 0.00, 0.00
 ```
 
-With the default `image` storage, each task took under two seconds from launch to reporting back. With `devmapper`, `dicer vm add` returns in a few milliseconds. In a separate run, a batch of nine tasks finished within three seconds.
+Once they have exited, `dicer ls` shows no VMs.
 
-Once the tasks have exited, nothing is left behind:
-
-```bash
-dicer ls
-```
-
-```
-No VMs found
-```
-
-When using Cloud Hypervisor for GPU support, pass `--gpus` to `dicer vm add` to allocate GPUs from the host into the task's VM. This is useful for batch inference, or AI jobs that benefit from direct access to a local LLM.
-
-### Breakglass: launch a task with curl
-
-The `dicer` CLI is a client for DicerVM's REST API. When you're integrating DicerVM into your own product, or the CLI isn't to hand, you can call the API directly:
+## With curl
 
 ```bash
 curl -sSf http://127.0.0.1:8081/hostgroup/task/nodes \
-  -H "Authorization: Bearer $(cat /var/lib/dicer/auth/token)" \
-  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $DICER_TOKEN" \
   --data-binary "{
     \"persistent\": false,
     \"userdata\": $(jq -Rs . < ./task.sh)
   }"
 ```
 
-`jq` turns the script into a JSON string. `"persistent": false` is the API's equivalent of `--rm`. See the [REST API reference](/docs/reference/api) for every field, or use the [Go SDK](/docs/platform/go-sdk) or [TypeScript SDK](/docs/platform/typescript-sdk) from your own code.
+`jq` turns the script into a JSON string. See the [REST API reference](/docs/reference/api), the [Go SDK](/docs/platform/go-sdk) and the [TypeScript SDK](/docs/platform/typescript-sdk).

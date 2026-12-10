@@ -1,29 +1,19 @@
-<!-- TODO: rewrite for DicerVM -->
+# Example: video conversion (Go)
 
-# Example: Video Conversion
+This program uses the [Go SDK](/docs/platform/go-sdk) to create a VM, install ffmpeg, copy a video in, convert it and copy the result out. The VM is deleted when the program exits.
 
-This example uses the Go SDK to create a VM, install ffmpeg, copy a video file in, convert it, and copy the result back. The VM is deleted when the program exits.
-
-For the SDK reference and other examples, see the [Go SDK](/docs/platform/go-sdk) page.
-
-## Set up DicerVM
-
-Create a host group with no pre-allocated VMs:
+## Daemon
 
 ```bash
-dicer new sdk \
-  --count=0 \
-  --graceful-shutdown=false \
-  > sdk.yaml
-
+dicer new sdk --count 0 --graceful-shutdown=false > sdk.yaml
 sudo dicer up sdk.yaml
 ```
 
-Set the connection details:
+In another terminal:
 
 ```bash
-export SLICER_URL="http://127.0.0.1:8080"
-export SLICER_TOKEN="$(sudo cat /var/lib/dicer/auth/token)"
+export SLICER_URL=http://127.0.0.1:8080
+export SLICER_TOKEN=$(sudo cat /var/lib/dicer/auth/token)
 ```
 
 ## The program
@@ -35,7 +25,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
 	sdk "github.com/slicervm/sdk"
@@ -48,60 +37,44 @@ func main() {
 }
 
 func run() error {
-	client := sdk.NewSlicerClient(
-		os.Getenv("SLICER_URL"),
-		os.Getenv("SLICER_TOKEN"),
-		"video-converter/1.0",
-		nil,
-	)
+	client, err := sdk.NewSlicerClientFromEnv()
+	if err != nil {
+		return err
+	}
 	ctx := context.Background()
 
-	node, err := client.CreateVM(ctx, "sdk", sdk.SlicerCreateNodeRequest{
-		RamBytes: 8 * 1024 * 1024 * 1024,
-		CPUs:     4,
-	})
+	node, err := client.CreateVMWithOptions(ctx, "sdk",
+		sdk.SlicerCreateNodeRequest{CPUs: 2, RamBytes: sdk.GiB(4)},
+		sdk.SlicerCreateNodeOptions{Wait: sdk.SlicerCreateNodeWaitAgent, Timeout: 2 * time.Minute})
 	if err != nil {
-		return fmt.Errorf("failed to create VM: %s", err)
+		return fmt.Errorf("create VM: %w", err)
 	}
-	log.Printf("Created VM: %s", node.Hostname)
+	log.Printf("created VM %s", node.Hostname)
 
 	defer func() {
-		log.Printf("Cleaning up VM: %s", node.Hostname)
-		client.DeleteNode("sdk", node.Hostname)
+		log.Printf("deleting VM %s", node.Hostname)
+		client.DeleteVM(context.Background(), "sdk", node.Hostname)
 	}()
 
-	// Wait for agent
-	for attempt := 1; attempt <= 30; attempt++ {
-		if _, err := client.GetAgentHealth(ctx, node.Hostname, false); err == nil {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-
-	// Install ffmpeg
-	installCmd, err := client.Exec(ctx, node.Hostname, sdk.SlicerExecRequest{
-		Command: "apt update && apt install -y ffmpeg",
+	// UID 0 (the zero value) runs as root.
+	install, err := client.ExecBuffered(ctx, node.Hostname, sdk.SlicerExecRequest{
+		Command: "apt-get update -qy && DEBIAN_FRONTEND=noninteractive apt-get install -qy ffmpeg",
 		Shell:   "/bin/bash",
 	})
 	if err != nil {
-		return fmt.Errorf("failed to install ffmpeg: %s", err)
+		return fmt.Errorf("install ffmpeg: %w", err)
 	}
-	for response := range installCmd {
-		if response.Error != "" {
-			return fmt.Errorf("install failed: %s", response.Error)
-		}
+	if install.ExitCode != 0 {
+		return fmt.Errorf("install ffmpeg: %s", install.Stderr)
 	}
 
-	// Copy input file to VM
-	err = client.CpToVM(ctx, node.Hostname,
+	if err := client.CpToVM(ctx, node.Hostname,
 		"./input.mkv", "/home/ubuntu/input.mkv",
-		1000, 1000, "0664", "binary")
-	if err != nil {
-		return fmt.Errorf("failed to copy input: %s", err)
+		1000, 1000, "0644", "binary"); err != nil {
+		return fmt.Errorf("copy input: %w", err)
 	}
 
-	// Run conversion
-	convertCmd, err := client.Exec(ctx, node.Hostname, sdk.SlicerExecRequest{
+	convert, err := client.Exec(ctx, node.Hostname, sdk.SlicerExecRequest{
 		Cwd:     "/home/ubuntu",
 		Command: "ffmpeg -i input.mkv -vf scale=-2:720 -c:v libx264 -preset medium -crf 23 -c:a aac output.mp4",
 		Shell:   "/bin/bash",
@@ -109,40 +82,39 @@ func run() error {
 		GID:     1000,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to start conversion: %s", err)
+		return fmt.Errorf("start ffmpeg: %w", err)
 	}
-	for response := range convertCmd {
-		if response.Error != "" {
-			return fmt.Errorf("conversion failed: %s", response.Error)
+	for res := range convert {
+		if res.Error != "" {
+			return fmt.Errorf("ffmpeg: %s", res.Error)
 		}
-		if response.Stderr != "" {
-			log.Printf("[ffmpeg] %s", response.Stderr)
+		if res.Stderr != "" {
+			log.Printf("[ffmpeg] %s", res.Stderr)
 		}
 	}
 
-	// Copy result back
-	err = client.CpFromVM(ctx, node.Hostname,
+	if err := client.CpFromVM(ctx, node.Hostname,
 		"/home/ubuntu/output.mp4", "./output.mp4",
-		"0664", "binary")
-	if err != nil {
-		return fmt.Errorf("failed to copy output: %s", err)
+		"0644", "binary"); err != nil {
+		return fmt.Errorf("copy output: %w", err)
 	}
 
-	log.Println("Video conversion completed")
+	log.Println("wrote output.mp4")
 	return nil
 }
 ```
 
-Run with:
+Run it with a video named `input.mkv` in the current directory:
 
 ```bash
-go run main.go
+go mod init video-convert
+go get github.com/slicervm/sdk@latest
+go run .
 ```
 
-To speed things up, [build a custom image](/docs/platform/custom-images) with ffmpeg pre-installed so you skip the `apt install` on every run.
+Most of the time goes into installing ffmpeg. A [custom image](/docs/platform/custom-images) with ffmpeg installed, or a [fork](/docs/platform/forking) of a prepared VM, skips that step.
 
 ## See also
 
-* [Go SDK](/docs/platform/go-sdk) - SDK reference and other examples
-* [Build a custom image](/docs/platform/custom-images) - bake dependencies into the root filesystem
-* [REST API reference](/docs/reference/api) - the underlying HTTP endpoints
+* [Video conversion (TypeScript)](/docs/platform/typescript-video-conversion)
+* [Go SDK](/docs/platform/go-sdk)

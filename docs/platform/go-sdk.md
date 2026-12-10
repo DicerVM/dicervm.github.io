@@ -1,26 +1,12 @@
-<!-- TODO: rewrite for DicerVM -->
-
 # Go SDK
 
-The [DicerVM Go SDK](https://github.com/slicervm/sdk) wraps the REST API into a typed Go client. It covers the full VM lifecycle: creating and deleting VMs, executing commands, copying files, managing secrets, and polling for readiness.
+The SlicerVM Go SDK, [`github.com/slicervm/sdk`](https://github.com/slicervm/sdk), works against DicerVM unchanged. DicerVM's Go compatibility suite (`tests/compat-go` in the DicerVM repository) runs the unmodified SDK against the daemon.
 
 ```bash
 go get github.com/slicervm/sdk@latest
 ```
 
-## Examples
-
-The [SDK repository](https://github.com/slicervm/sdk) includes working examples. Run any of them with `go run ./examples/NAME` after setting `SLICER_URL` and `SLICER_TOKEN`.
-
-* [Video conversion](/docs/platform/video-conversion) - full walkthrough: create a VM, install ffmpeg, copy files in/out, convert video, clean up
-* [Create a VM](https://github.com/slicervm/sdk/tree/main/examples/create) - minimal VM creation with host group defaults
-* [File transfer](https://github.com/slicervm/sdk/tree/main/examples/transform) - copy a file into a VM, process it with `CommandContext`, copy the result back
-* [Headless Claude Code](https://github.com/slicervm/sdk/tree/main/examples/claude) - run Claude Code in an isolated VM with credential forwarding from macOS
-* [K3s via userdata](https://github.com/slicervm/sdk/tree/main/examples/k3s-userdata) - bootstrap a Kubernetes cluster in a VM and extract the kubeconfig
-
-## Connecting to the API
-
-The SDK client takes a base URL, bearer token, and user agent string:
+## Connect
 
 ```go
 import slicer "github.com/slicervm/sdk"
@@ -33,92 +19,63 @@ client := slicer.NewSlicerClient(
 )
 ```
 
-The token is saved at `/var/lib/dicer/auth/token` when API authentication is enabled. See [authentication](/docs/reference/api#authentication) for setup.
+`slicer.NewSlicerClientFromEnv()` reads `SLICER_URL` and `SLICER_TOKEN` (or `SLICER_TOKEN_FILE`). The daemon writes its token to `/var/lib/dicer/auth/token`:
 
-The SDK also supports UNIX sockets. Pass the socket path instead of a URL:
-
-```go
-client := slicer.NewSlicerClient("/var/run/slicer/api.sock", token, "my-app/1.0", nil)
+```bash
+export SLICER_URL=http://127.0.0.1:8080
+export SLICER_TOKEN=$(sudo cat /var/lib/dicer/auth/token)
 ```
 
-## Create a VM
+For a daemon on a Unix socket, pass the socket path as the URL:
 
-Create a VM in a host group. Pass an empty request to use the host group defaults, or override CPU and RAM:
+```go
+client := slicer.NewSlicerClient("/run/dicer/api.sock", "", "my-app/1.0", nil)
+```
+
+The daemon does not check tokens on a Unix socket.
+
+## Create a VM
 
 ```go
 ctx := context.Background()
 
-node, err := client.CreateVM(ctx, "sandbox", slicer.SlicerCreateNodeRequest{})
+node, err := client.CreateVMWithOptions(ctx, "sandbox",
+    slicer.SlicerCreateNodeRequest{
+        CPUs:     2,
+        RamBytes: 2 * 1024 * 1024 * 1024,
+        Tags:     []string{"job=123"},
+    },
+    slicer.SlicerCreateNodeOptions{
+        Wait:    slicer.SlicerCreateNodeWaitAgent,
+        Timeout: time.Minute,
+    })
 if err != nil {
     log.Fatal(err)
 }
-
 fmt.Printf("hostname=%s ip=%s\n", node.Hostname, node.IP)
 ```
 
-To override resources or pass a boot script:
-
-```go
-node, err := client.CreateVM(ctx, "sandbox", slicer.SlicerCreateNodeRequest{
-    RamBytes: 4 * 1024 * 1024 * 1024,
-    CPUs:     4,
-    Userdata: "#!/bin/bash\napt update -qy && apt install -qy curl",
-})
-```
-
-## Wait for the agent
-
-The guest agent starts after the VM boots. Poll until it responds before running commands or copying files:
-
-```go
-for attempt := 1; attempt <= 30; attempt++ {
-    _, err := client.GetAgentHealth(ctx, node.Hostname, false)
-    if err == nil {
-        break
-    }
-    time.Sleep(250 * time.Millisecond)
-}
-```
-
-If you passed userdata and need to wait for the script to finish, check the `UserdataRan` field:
-
-```go
-for {
-    health, err := client.GetAgentHealth(ctx, node.Hostname, true)
-    if err == nil && health.UserdataRan {
-        break
-    }
-    time.Sleep(250 * time.Millisecond)
-}
-```
+`SlicerCreateNodeWaitUserdata` waits for the userdata script as well. `CreateVM` returns without waiting; poll `GetAgentHealth` before using the VM.
 
 ## Run commands
 
-The SDK provides two ways to execute commands. `CommandContext` follows the `os/exec` pattern:
+`CommandContext` follows `os/exec`:
 
 ```go
 cmd := client.CommandContext(ctx, node.Hostname, "uname", "-a")
-cmd.UID = 1000
-cmd.GID = 1000
-
 out, err := cmd.Output()
-if err != nil {
-    log.Fatal(err)
-}
-fmt.Println(string(out))
 ```
 
-For streaming output, use `Exec` which returns a channel:
+`Exec` streams output on a channel:
 
 ```go
 ch, err := client.Exec(ctx, node.Hostname, slicer.SlicerExecRequest{
-    Command: "apt update && apt install -y nginx",
+    Command: "apt-get update && apt-get install -y nginx",
     Shell:   "/bin/bash",
 })
 if err != nil {
     log.Fatal(err)
 }
-
 for res := range ch {
     if res.Error != "" {
         log.Fatal(res.Error)
@@ -127,110 +84,85 @@ for res := range ch {
 }
 ```
 
-## Copy files
+`ExecBuffered` returns one result when the command has exited.
 
-Upload a file to the VM:
+In `SlicerExecRequest`, a `UID` of 0 runs as root; `slicer.NonRootUser` runs as the guest's default user.
+
+## Copy files
 
 ```go
 err := client.CpToVM(ctx, node.Hostname,
-    "./input.txt",           // local path
-    "/home/ubuntu/input.txt", // VM path
-    1000, 1000,              // uid, gid
-    "0644",                  // permissions
-    "binary",                // mode: "binary" or "tar"
-)
+    "./input.txt", "/home/ubuntu/input.txt",
+    1000, 1000, "0644", "binary")
+
+err = client.CpFromVM(ctx, node.Hostname,
+    "/home/ubuntu/output.txt", "./output.txt",
+    "0644", "binary")
 ```
 
-Download a file from the VM:
-
-```go
-err := client.CpFromVM(ctx, node.Hostname,
-    "/home/ubuntu/output.txt", // VM path
-    "./output.txt",            // local path
-    "0644",                    // permissions
-    "binary",                  // mode
-)
-```
-
-Use `"tar"` mode for directories. See [copy files](/docs/reference/api#copy-files-to-and-from-the-microvm) in the API reference.
+Use `"tar"` for directories. `ReadFile`, `WriteFile`, `ReadDir`, `Stat`, `Mkdir` and `Remove` work on single paths.
 
 ## Delete a VM
 
 ```go
-_, err := client.DeleteVM(ctx, "sandbox", node.Hostname)
+defer client.DeleteVM(context.Background(), "sandbox", node.Hostname)
 ```
 
-Use `defer` to clean up VMs on program exit:
+## Methods
 
-```go
-defer func() {
-    client.DeleteVM(context.Background(), "sandbox", node.Hostname)
-}()
-```
-
-## Pause and resume
-
-Pause a VM to free CPU while keeping its state in memory, then resume when needed:
-
-```go
-err := client.PauseVM(ctx, node.Hostname)
-// later...
-err = client.ResumeVM(ctx, node.Hostname)
-```
-
-## Method reference
-
-### VM operations
+VMs:
 
 | Method | Description |
 |--------|-------------|
-| `CreateVM(ctx, groupName, request)` | Create a VM in a host group |
-| `DeleteVM(ctx, groupName, hostname)` | Delete a VM |
-| `ListVMs(ctx)` | List all VMs across host groups |
-| `GetHostGroups(ctx)` | List host groups |
-| `GetHostGroupNodes(ctx, groupName)` | List VMs in a host group |
-| `DescribeVM(ctx, hostname)` | Get configuration, fork lineage, and effective network policy |
-| `PauseVM(ctx, hostname)` | Pause a running VM |
-| `ResumeVM(ctx, hostname)` | Resume a paused VM |
-| `Shutdown(ctx, hostname, request)` | Shutdown or reboot a VM |
-| `GetVMStats(ctx, hostname)` | Get CPU, memory, and disk stats |
-| `GetVMLogs(ctx, hostname, lines)` | Get serial console logs |
+| `CreateVM`, `CreateVMWithOptions` | Create a VM, optionally waiting for the agent or userdata |
+| `DeleteVM`, `DeleteVMWithOptions` | Delete a VM |
+| `ListVMs`, `GetHostGroupNodes` | List VMs, optionally by tag or tag prefix |
+| `GetHostGroups` | List host groups |
+| `DescribeVM` | Configuration, commit lineage and effective network policy |
+| `GetVMTags`, `AddVMTags`, `RemoveVMTags`, `ReplaceVMTags`, `SetVMName` | Tags |
+| `PauseVM`, `ResumeVM` | Freeze and unfreeze the vCPUs |
+| `SuspendVM`, `RestoreVM` | Snapshot a persistent VM to disk and resume it |
+| `Shutdown`, `RelaunchVM` | Shut down or reboot; start a stopped persistent VM |
+| `GetVMStats`, `GetVMLogs`, `GetAgentHealth` | Resource usage, serial console, agent readiness |
 
-### Fork operations
-
-| Method | Description |
-|--------|-------------|
-| `CommitVM(ctx, hostname)` | Create a disk commit from a stopped, persistent VM |
-| `CommitVMWithOptions(ctx, hostname, opts)` | Select disk or memory mode, with optional tags, labels, or a cache key |
-| `ListCommits(ctx, opts)` | List or filter committed parents |
-| `ForkCommittedVM(ctx, commitID, options...)` | Fork with defaults or functional options |
-| `committed.Fork(ctx, options...)` | Fork the `SlicerCommittedVM` returned by `CommitVM` |
-| `DeleteCommit(ctx, commitID)` | Delete an unused committed parent |
-
-Fork options include `WithVCPU`, `WithRAMBytes`, `WithTags`, `WithReplaceTags`, `WithSecrets`, `WithNetwork`, `WithPersistent`, `WithEphemeral`, `WithFixups`, `WithWait`, and `WithTimeout`. Omitting options keeps the correctness-first persistent default. `WithVCPU`, `WithRAMBytes`, and disabling guest identity fix-ups with `WithFixups()` are supported for disk commits only. `WithWait(SlicerForkWaitNone)` returns after launch acknowledgement for either mode.
-
-### Guest operations
+Guest:
 
 | Method | Description |
 |--------|-------------|
-| `CommandContext(ctx, hostname, cmd, args...)` | Run a command (`os/exec`-style interface) |
-| `Exec(ctx, hostname, request)` | Execute a command with streaming output |
-| `CpToVM(ctx, vmName, localPath, vmPath, uid, gid, perms, mode)` | Upload a file or directory |
-| `CpFromVM(ctx, vmName, vmPath, localPath, perms, mode)` | Download a file or directory |
-| `GetAgentHealth(ctx, hostname, includeStats)` | Check agent readiness |
+| `CommandContext`, `Exec`, `ExecBuffered` | Run commands |
+| `ExecBackground`, `ExecLogs`, `ExecKill`, `ExecWaitExit`, `ExecDelete` | Background commands |
+| `CpToVM`, `CpFromVM`, `CpToVMChunked` | Copy files and directories |
+| `WatchFS` | Watch paths for changes |
 
-### Secret management
+Commits and forks:
 
 | Method | Description |
 |--------|-------------|
-| `CreateSecret(ctx, request)` | Create a secret |
-| `ListSecrets(ctx)` | List secrets (metadata only) |
-| `PatchSecret(ctx, name, request)` | Update a secret |
-| `DeleteSecret(ctx, name)` | Delete a secret |
+| `CommitVM`, `CommitVMWithOptions` | Disk commit of a stopped VM, or memory commit of a running one |
+| `ListCommits`, `DeleteCommit` | List and delete commits |
+| `ForkCommittedVM` | Fork, with options such as `WithTags`, `WithSecrets`, `WithNetwork`, `WithEphemeral`, `WithFixups`, `WithWait` |
+
+Secrets and the egress proxy:
+
+| Method | Description |
+|--------|-------------|
+| `CreateSecret`, `ListSecrets`, `PatchSecret`, `DeleteSecret` | Secrets mounted in VMs |
+| `CreateProxyClient`, `ListProxyClients`, `DeleteProxyClient` | Proxy clients |
+| `CreateProxySecret`, `ListProxySecrets`, `DeleteProxySecret` | Credentials the proxy injects |
+| `AddProxyAllow`, `RemoveProxyAllow`, `ListProxyRules` | Allow rules |
+
+## Examples
+
+The SDK repository has runnable examples; run them with `go run ./examples/NAME` after setting `SLICER_URL`, `SLICER_TOKEN` and, where the example reads it, `SLICER_HOST_GROUP` (the examples default to a group named `vm`). These work with DicerVM's image:
+
+* [create](https://github.com/slicervm/sdk/tree/master/examples/create): create a VM with the host group's defaults
+* [transform](https://github.com/slicervm/sdk/tree/master/examples/transform): copy a file in, process it, copy the result out
+* [cold-fork](https://github.com/slicervm/sdk/tree/master/examples/cold-fork): commit a stopped persistent VM (`--source`), fork it and clean up
+
+See also [Video conversion (Go)](/docs/platform/video-conversion).
 
 ## See also
 
-* [SDK source on GitHub](https://github.com/slicervm/sdk)
-* [REST API reference](/docs/reference/api) - the underlying HTTP endpoints
-* [Quickstart](/docs/platform/quickstart) - curl-based walkthrough of the same lifecycle
-* [Networking](/docs/reference/networking) - CIDR ranges and routing
+* [REST API reference](/docs/reference/api)
+* [Quickstart](/docs/platform/quickstart)
+* [TypeScript SDK](/docs/platform/typescript-sdk)

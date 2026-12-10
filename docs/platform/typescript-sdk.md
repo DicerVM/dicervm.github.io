@@ -1,14 +1,12 @@
-<!-- TODO: rewrite for DicerVM -->
-
 # TypeScript SDK
 
-The [DicerVM TypeScript SDK](https://github.com/slicervm/sdk-ts) wraps the REST API into a typed Node.js client, published as [`@slicervm/sdk`](https://www.npmjs.com/package/@slicervm/sdk). It covers the full VM lifecycle: creating and deleting VMs, executing commands, copying files, managing secrets, and polling for readiness.
+The SlicerVM TypeScript SDK, [`@slicervm/sdk`](https://www.npmjs.com/package/@slicervm/sdk) ([source](https://github.com/slicervm/sdk-ts)), works against DicerVM unchanged. DicerVM's TypeScript compatibility suite (`tests/compat-ts` in the DicerVM repository) runs the SDK's own end-to-end tests against the daemon.
 
 ```bash
 npm install @slicervm/sdk
 ```
 
-The SDK ships dual ESM + CommonJS builds with full TypeScript types. Node 18 or later is required.
+It ships ESM and CommonJS builds with TypeScript types, and needs Node.js 18 or later.
 
 ## Quickstart
 
@@ -38,31 +36,30 @@ try {
 Run it:
 
 ```bash
-SLICER_URL=~/slicer-mac/slicer.sock npx tsx run-command.ts
+export SLICER_URL=http://127.0.0.1:8080
+export SLICER_TOKEN=$(sudo cat /var/lib/dicer/auth/token)
+npx tsx run-command.ts
 ```
 
-Expected output:
-
 ```
-created sbox-1 (192.168.64.3)
+created sbox-1 (192.168.137.2/24)
 exit=0
-Linux sbox-1 6.12.70 #1 SMP aarch64 GNU/Linux
+Linux sbox-1 6.1.x #1 SMP x86_64 GNU/Linux
 ```
 
-The complete runnable source - with logging, env handling, and a remote-daemon variant - is in [`examples/run-command/`](https://github.com/slicervm/sdk-ts/tree/master/examples/run-command).
+The source is in [`examples/run-command/`](https://github.com/slicervm/sdk-ts/tree/master/examples/run-command).
 
 ## Shape
 
-The SDK has two layers:
-
-**Control plane - namespaced on `SlicerClient`.** These operate on the DicerVM server itself, not any particular VM:
+Operations on the daemon are grouped on `SlicerClient`:
 
 * `client.hostGroups` - list host groups, list VMs within a group.
 * `client.vms` - create, attach, list, and collect stats for VMs across host groups.
 * `client.commits` - list, fork, and delete committed VM parents.
 * `client.secrets` - create, list, update, delete secrets.
+* `client.proxy` - egress proxy clients, secrets and allow rules.
 
-**Per-VM operations - on the `VM` handle returned from `client.vms.create()` or `client.vms.get()`.** Everything you do to a single VM is a method on its handle:
+Operations on one VM are methods of the `VM` handle returned by `client.vms.create()` or `client.vms.get()`:
 
 * `vm.exec()` / `vm.execBuffered()` - run commands.
 * `vm.fs.*` - read/write files, list directories, tar transfer.
@@ -70,16 +67,13 @@ The SDK has two layers:
 * `vm.health()` / `waitForAgent()` / `logs()` - observability.
 * `vm.delete()` - teardown.
 
-This two-layer split keeps control-plane operations (which act on the server) cleanly separate from per-VM operations (which act on a specific VM), making the API easier to navigate as the surface grows.
-
 ## Examples
 
-Runnable examples live in [`examples/` in the SDK repo](https://github.com/slicervm/sdk-ts/tree/master/examples). Each is a self-contained TypeScript project - `npm install && npm start`.
+The SDK repository has [examples](https://github.com/slicervm/sdk-ts/tree/master/examples), each a TypeScript project run with `npm install && npm start`. They use the host group in `SLICER_HOST_GROUP`, default `sbox`. These work with DicerVM's image:
 
-* [`run-command`](https://github.com/slicervm/sdk-ts/tree/master/examples/run-command) - canonical hello-world: create a VM, run `uname -a`, delete the VM. The same code is shown inline in the Quickstart above.
-* [`nginx`](https://github.com/slicervm/sdk-ts/tree/master/examples/nginx) - install nginx via userdata, port-forward host `127.0.0.1:8080` → VM `:80`, fetch the welcome page from the host through the tunnel. Full create-to-fetch-to-teardown in ~6 seconds.
-* [`k3s`](https://github.com/slicervm/sdk-ts/tree/master/examples/k3s) - provision a single-node K3s cluster via userdata + `k3sup`, port-forward `:6443` to a local port, rewrite the kubeconfig, and run host-side `kubectl get nodes` against it. Mirrors the [Go k3s example](https://github.com/slicervm/sdk/tree/main/examples/k3s-userdata) but uses port-forwarding so guest IP routability is irrelevant.
-* [`ffmpeg`](https://github.com/slicervm/sdk-ts/tree/master/examples/ffmpeg) - full walkthrough on the [Video conversion (TypeScript)](/docs/platform/typescript-video-conversion) page. Streams a video into the VM via `vm.fs.writeFile`, transcodes with ffmpeg, streams the result back through `execBuffered({ stdio: 'base64' })` - no intermediate file on the guest disk.
+* [`run-command`](https://github.com/slicervm/sdk-ts/tree/master/examples/run-command): create a VM, run `uname -a`, delete it. The code above.
+* [`nginx`](https://github.com/slicervm/sdk-ts/tree/master/examples/nginx): install nginx with userdata, forward host `127.0.0.1:8080` to port 80 in the VM, and fetch the page through the forward.
+* [`ffmpeg`](https://github.com/slicervm/sdk-ts/tree/master/examples/ffmpeg): see [Video conversion (TypeScript)](/docs/platform/typescript-video-conversion).
 
 ## Connecting to the API
 
@@ -94,12 +88,12 @@ const client = new SlicerClient({
 });
 ```
 
-The token is saved at `/var/lib/dicer/auth/token` when API authentication is enabled. See [authentication](/docs/reference/api#authentication) for setup.
+The daemon writes its token to `/var/lib/dicer/auth/token`. See [authentication](/docs/reference/api#authentication).
 
-The SDK also supports UNIX sockets. Pass an absolute socket path or `unix://` URL instead of an HTTP URL:
+For a daemon on a Unix socket, pass an absolute socket path or a `unix://` URL. The daemon does not check tokens on a Unix socket.
 
 ```ts
-const client = new SlicerClient({ baseURL: '/var/run/slicer/api.sock' });
+const client = new SlicerClient({ baseURL: '/run/dicer/api.sock' });
 ```
 
 Or read `SLICER_URL` and `SLICER_TOKEN` from the environment:
@@ -110,29 +104,28 @@ const client = SlicerClient.fromEnv();
 
 ## Create a VM
 
-Create a VM in a host group. Pass an empty request to use the host group defaults, or override CPU, RAM, tags, or userdata:
+Pass an empty request for the host group's defaults, or set CPU and RAM (up to the group's defaults), tags or userdata:
 
 ```ts
 import { SlicerClient, GiB } from '@slicervm/sdk';
 
 const vm = await client.vms.create('sandbox', {
-  cpus: 4,
-  ramBytes: GiB(4),
+  cpus: 2,
+  ramBytes: GiB(2),
   userdata: '#!/bin/bash\napt update -qy && apt install -qy curl',
 });
 
 console.log(`hostname=${vm.hostname} ip=${vm.ip}`);
 ```
 
-`client.vms.create()` returns a `VM` handle. All per-VM operations hang off this handle rather than taking a hostname argument every time.
+`client.vms.create()` returns a `VM` handle.
 
 ## Wait for the agent
 
 The guest agent starts after the VM boots. You can either block server-side by passing `wait: 'agent'`, or poll from the client with `vm.waitForAgent()`:
 
 ```ts
-// Server-side wait - the daemon holds the response open until the agent is
-// reachable, then returns a ready VM handle.
+// The daemon answers once the agent is reachable.
 const vm = await client.vms.create(
   'sandbox',
   { cpus: 2, ramBytes: GiB(2) },
@@ -148,7 +141,7 @@ If you passed userdata and need to wait for the script to finish, use `wait: 'us
 
 ## Run commands
 
-The SDK provides two ways to execute commands. `execBuffered()` returns a single result once the command exits:
+Two ways to run commands: `execBuffered()` returns a single result once the command exits:
 
 ```ts
 const r = await vm.execBuffered({ command: 'uname', args: ['-a'] });
@@ -160,7 +153,8 @@ For streaming output, `exec()` returns an async iterator of NDJSON frames (`star
 ```ts
 for await (const f of vm.exec({
   command: '/bin/sh',
-  args: ['-c', 'apt update && apt install -y nginx'],
+  args: ['-c', 'apt-get update && apt-get install -y nginx'],
+  uid: 0,
 })) {
   if (f.type === 'stdout') process.stdout.write(f.stdout ?? f.data ?? '');
   if (f.type === 'exit') console.log('exit', f.exitCode);
@@ -185,20 +179,20 @@ Streaming `exec()` with `stdio: 'base64'` populates `frame.stdoutBytes` / `frame
 
 ## File operations
 
-Per-VM filesystem operations live on `vm.fs`:
+Filesystem calls are on `vm.fs`:
 
 ```ts
-await vm.fs.mkdir({ path: '/data', recursive: true });
-await vm.fs.writeFile('/data/input.txt', 'hello');
+await vm.fs.mkdir({ path: '/tmp/data', recursive: true });
+await vm.fs.writeFile('/tmp/data/input.txt', 'hello');
 
-const entries = await vm.fs.readDir('/data');
-const bytes = await vm.fs.readFile('/data/input.txt'); // Buffer
+const entries = await vm.fs.readDir('/tmp/data');
+const bytes = await vm.fs.readFile('/tmp/data/input.txt'); // Buffer
 
-const info = await vm.fs.stat('/data/input.txt');
-const present = await vm.fs.exists('/data/input.txt');
+const info = await vm.fs.stat('/tmp/data/input.txt');
+const present = await vm.fs.exists('/tmp/data/input.txt');
 
-await vm.fs.remove('/data/input.txt');
-await vm.fs.remove('/data', true); // recursive
+await vm.fs.remove('/tmp/data/input.txt');
+await vm.fs.remove('/tmp/data', true); // recursive
 ```
 
 For directory uploads/downloads, use tar mode:
@@ -237,7 +231,7 @@ await vm.pause();
 await vm.resume();
 ```
 
-Suspend writes a persistent Firecracker VM's snapshot to disk in DicerVM or DicerVM for Mac. `relaunch()` restarts an API-created VM from its existing disk (requires `persistent: true` at creation time):
+`suspend()` writes a persistent VM's memory and device state to disk and stops it; `restore()` resumes it. `relaunch()` starts a stopped persistent VM from its disk:
 
 ```ts
 await vm.suspend();
@@ -256,7 +250,7 @@ await client.secrets.patch('github-token', { data: newValue });
 await client.secrets.delete('github-token');
 ```
 
-The SDK base64-encodes secret data transparently; pass plaintext.
+The SDK base64-encodes `data`; pass plain text. Secrets granted to a VM appear under `/run/slicer/secrets/` in the guest.
 
 ## Method reference
 
@@ -305,9 +299,9 @@ The SDK base64-encodes secret data transparently; pass plaintext.
 | `vm.waitForUserdata(opts?)` | Poll until userdata completes |
 | `vm.logs()` | Serial console logs |
 | `vm.describe()` | Configuration, fork lineage, and effective network policy |
-| `vm.commit(opts?)` | Commit a stopped, persistent VM and return a `CommittedVM` |
+| `vm.commit(opts?)` | Commit a stopped persistent VM's disk, or a running one's memory and disk, and return a `CommittedVM` |
 | `vm.pause() / resume()` | Pause or resume the VM in memory |
-| `vm.suspend() / restore()` | Snapshot a persistent Firecracker VM to/from disk |
+| `vm.suspend() / restore()` | Snapshot a persistent VM to disk and resume it |
 | `vm.shutdown(req?) / relaunch()` | Shut down or relaunch a persistent VM |
 | `vm.delete()` | Delete the VM |
 | `vm.fs.*` | Filesystem operations (below) |
@@ -339,10 +333,18 @@ The SDK base64-encodes secret data transparently; pass plaintext.
 | `client.secrets.patch(name, { data, ... })` | Update a secret |
 | `client.secrets.delete(name)` | Delete a secret |
 
+### Egress proxy
+
+| Method | Description |
+|--------|-------------|
+| `client.proxy.clients.create(name) / list() / delete(name) / rules(name)` | Proxy clients and their rules |
+| `client.proxy.secrets.create(req) / list() / delete(name)` | Credentials the proxy injects |
+| `client.proxy.allows.add(req) / remove(client, host) / removeByTuple(req)` | Allow rules |
+
+See [Egress proxy](/docs/proxy/overview).
+
 ## See also
 
-* [SDK source on GitHub](https://github.com/slicervm/sdk-ts) - issues, releases, changelog
-* [`@slicervm/sdk` on npm](https://www.npmjs.com/package/@slicervm/sdk)
-* [Go SDK](/docs/platform/go-sdk) - same API, idiomatic Go
-* [REST API reference](/docs/reference/api) - the underlying HTTP endpoints
-* [Quickstart](/docs/platform/quickstart) - curl-based walkthrough of the same lifecycle
+* [Go SDK](/docs/platform/go-sdk)
+* [REST API reference](/docs/reference/api)
+* [Quickstart](/docs/platform/quickstart)

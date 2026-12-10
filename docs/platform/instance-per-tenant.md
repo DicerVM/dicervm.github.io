@@ -1,165 +1,130 @@
-<!-- TODO: rewrite for DicerVM -->
+# DicerVM per tenant
 
-# Instance Per Tenant
-
-For stronger isolation, run a separate DicerVM daemon per tenant. Each gets its own UNIX socket, its own network range, and its own VM namespace. Tenant A cannot see, manage, or reach tenant B's VMs.
+For stronger separation, run one daemon per tenant. Each has its own API socket, state directory, address range and host group, and one tenant's API cannot list or reach another tenant's VMs.
 
 ```
 ┌───────────────────────────────────────────────────────┐
-│  Your Application                                     │
-│                                                       │
-│  Tenant A request ──► /run/slicer/a3cf.sock           │
-│  Tenant B request ──► /run/slicer/e7d1.sock           │
+│  Your application                                     │
+│  tenant A ──► /run/dicer/a3cf.sock                    │
+│  tenant B ──► /run/dicer/e7d1.sock                    │
 └───────────┬───────────────────────────┬───────────────┘
             ▼                           ▼
 ┌─────────────────────┐   ┌─────────────────────┐
-│ DicerVM (a3cf)       │   │ DicerVM (e7d1)       │
+│ dicer up (a3cf)     │   │ dicer up (e7d1)     │
 │ 169.254.100.0/22    │   │ 169.254.104.0/22    │
-│                     │   │                     │
 │ ┌────────┐┌────────┐│   │ ┌────────┐┌────────┐│
 │ │ a3cf-1 ││ a3cf-2 ││   │ │ e7d1-1 ││ e7d1-2 ││
 │ └────────┘└────────┘│   │ └────────┘└────────┘│
 └─────────────────────┘   └─────────────────────┘
 ```
 
-## When to use this
+## When to use it
 
-Use a separate instance per tenant when:
+* Each tenant's API calls must only reach that tenant's VMs.
+* Tenants need separate network ranges.
+* A daemon restart for one tenant must not affect the others.
 
-* You need API-level isolation - one tenant's requests cannot access another's VMs
-* You need network isolation between tenants
-* You want independent failure domains - one tenant's daemon crashing does not affect others
-* Compliance or security requirements demand full separation
+## Config
 
-## Configuration
-
-Generate a config per tenant with isolated networking, a UNIX socket, and a non-overlapping IP range. Use [isolated mode networking](/docs/reference/networking#isolated-mode-networking) so VMs from different tenants cannot communicate.
-
-Tenant A:
+Each tenant gets a host group with a unique name, isolated networking, its own range in 169.254.0.0/16 and a Unix socket:
 
 ```bash
 dicer new a3cf \
-  --net=isolated \
+  --net isolated \
   --isolated-range 169.254.100.0/22 \
-  --socket /run/slicer/a3cf.sock \
-  --count=0 \
+  --socket /run/dicer/a3cf.sock \
+  --count 0 \
   --graceful-shutdown=false \
   --drop 192.168.1.0/24 \
   > tenant-a.yaml
-```
 
-This produces:
-
-```yaml
-config:
-  host_groups:
-    - name: a3cf
-      storage: image
-      storage_size: 25G
-      count: 0
-      vcpu: 2
-      ram_gb: 4
-      network:
-        mode: "isolated"
-        range: "169.254.100.0/22"
-        drop: ["192.168.1.0/24"]
-        allow: ["0.0.0.0/0"]
-  image: "ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest"
-  hypervisor: firecracker
-  graceful_shutdown: false
-  api:
-    bind_address: "/run/slicer/a3cf.sock"
-```
-
-Tenant B:
-
-```bash
 dicer new e7d1 \
-  --net=isolated \
+  --net isolated \
   --isolated-range 169.254.104.0/22 \
-  --socket /run/slicer/e7d1.sock \
-  --count=0 \
+  --socket /run/dicer/e7d1.sock \
+  --count 0 \
   --graceful-shutdown=false \
   --drop 192.168.1.0/24 \
   > tenant-b.yaml
 ```
 
+`tenant-a.yaml`:
+
 ```yaml
 config:
   host_groups:
-    - name: e7d1
-      storage: image
-      storage_size: 25G
-      count: 0
-      vcpu: 2
-      ram_gb: 4
-      network:
-        mode: "isolated"
-        range: "169.254.104.0/22"
-        drop: ["192.168.1.0/24"]
-        allow: ["0.0.0.0/0"]
-  image: "ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest"
+  - name: a3cf
+    count: 0
+    vcpu: 2
+    ram_gb: 4
+    network:
+      mode: isolated
+      tap_prefix: a3cf
+      range: 169.254.100.0/22
+      drop:
+      - 192.168.1.0/24
+  image: ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest
   hypervisor: firecracker
   graceful_shutdown: false
   api:
-    bind_address: "/run/slicer/e7d1.sock"
+    port: 8080
+    bind_address: 127.0.0.1
+    socket: /run/dicer/a3cf.sock
+    auth:
+      enabled: false
 ```
 
-Each `/22` range provides 256 usable VM slots. Use non-overlapping ranges when running multiple daemons on the same host (e.g. `169.254.100.0/22`, `169.254.104.0/22`, `169.254.108.0/22`).
+Use ranges that do not overlap, such as `169.254.100.0/22`, `169.254.104.0/22`, `169.254.108.0/22`. Without `--isolated-range`, the range is derived from the host group name.
 
-In isolated mode, each VM gets its own network namespace. VMs cannot communicate with each other, with the host, or with the LAN. The `drop` list blocks specific CIDRs. Auth is disabled by default for UNIX sockets since access is controlled by filesystem permissions.
+The API is on the Unix socket only, without token checks; access is controlled by the socket's file permissions.
 
-## Start each daemon
+## Start the daemons
 
-Start each daemon in its own terminal or tmux window:
+Each daemon needs its own state, run and log directories:
 
 ```bash
-sudo dicer up tenant-a.yaml
+sudo dicer up tenant-a.yaml \
+  --state-dir /var/lib/dicer-a3cf \
+  --run-dir /run/dicer-a3cf \
+  --log-dir /var/log/dicer-a3cf
+
+sudo dicer up tenant-b.yaml \
+  --state-dir /var/lib/dicer-e7d1 \
+  --run-dir /run/dicer-e7d1 \
+  --log-dir /var/log/dicer-e7d1
 ```
 
+To run them as systemd services, pass the same flags after `--`:
+
 ```bash
-sudo dicer up tenant-b.yaml
+sudo dicer service generate tenant-a.yaml --name dicer-a3cf --install \
+  -- --state-dir /var/lib/dicer-a3cf --run-dir /run/dicer-a3cf --log-dir /var/log/dicer-a3cf
 ```
 
-Each daemon manages its own VMs. Your application routes requests to the correct socket based on which tenant is making the request.
+See [Running in the background](/docs/getting-started/daemon).
 
-For production, run each daemon as a systemd service - one unit per tenant. See [running in the background](/docs/getting-started/daemon) for setup.
+## Use
 
-## API isolation
-
-Each daemon has its own VM namespace. Listing nodes on tenant A's socket returns only tenant A's VMs:
+Your application sends each tenant's requests to that tenant's socket:
 
 ```bash
-TOKEN=$(sudo cat /var/lib/dicer/auth/token)
-
-# Tenant A: create a VM
-sudo curl -sf --unix-socket /run/slicer/a3cf.sock \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
+sudo curl -sf --unix-socket /run/dicer/a3cf.sock \
   -X POST http://localhost/hostgroup/a3cf/nodes \
-  -d '{"tags":["user=alice","job=123"]}'
+  -d '{"tags":["user=alice"]}'
 
-# Tenant B: create a VM
-sudo curl -sf --unix-socket /run/slicer/e7d1.sock \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
+sudo curl -sf --unix-socket /run/dicer/e7d1.sock \
   -X POST http://localhost/hostgroup/e7d1/nodes \
-  -d '{"tags":["user=bob","job=456"]}'
+  -d '{"tags":["user=bob"]}'
 
-# Tenant A sees only its own VMs
-sudo curl -sf --unix-socket /run/slicer/a3cf.sock \
-  -H "Authorization: Bearer $TOKEN" http://localhost/nodes
+sudo curl -sf --unix-socket /run/dicer/a3cf.sock http://localhost/nodes
 ```
 
-```json
-[{"hostname":"a3cf-1","hostgroup":"a3cf","ip":"169.254.100.2",
-  "tags":["user=alice","job=123"],"status":"Running"}]
-```
+The last call lists only `a3cf-1`.
 
-Tenant A cannot manage, exec into, or copy files to tenant B's VMs through its socket.
+The CLI and SDKs take the socket path as the URL, for example `dicer --url /run/dicer/a3cf.sock vm list` or `SLICER_URL=/run/dicer/a3cf.sock`.
 
 ## See also
 
-* [Single DicerVM instance](/docs/platform/single-instance) - simpler deployment for trusted environments
-* [Networking](/docs/reference/networking) - CIDR configuration and bridge setup
-* [REST API reference](/docs/reference/api) - full endpoint documentation
+* [DicerVM per host](/docs/platform/single-instance)
+* [Networking](/docs/reference/networking)
+* [REST API reference](/docs/reference/api)

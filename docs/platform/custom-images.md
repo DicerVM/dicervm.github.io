@@ -1,127 +1,87 @@
-<!-- TODO: rewrite for DicerVM -->
+# Build a custom image
 
-# Build a Custom Image
+The default image, `ghcr.io/dicervm/dicer-systemd`, is Ubuntu 24.04 with systemd, the DicerVM guest agent and a kernel at `/boot/vmlinux`. If every VM needs the same packages, installing them with userdata on each boot wastes time. A derived image has them already.
 
-The default DicerVM images ship with a minimal Ubuntu or Rocky Linux installation. If your sandboxes need specific packages - compilers, runtimes, libraries - installing them via userdata on every boot wastes time. A derived image bakes those dependencies in, so VMs start ready to work.
+This page builds an image locally. [Publish your own images](/docs/platform/publish-images) builds it in CI. [Build a custom root filesystem](/docs/tasks/custom-image) has more detail.
 
-This page covers building a derived image locally. For publishing via CI, see [Publish your own images](/docs/platform/publish-images). For the full reference on image building, see [Build a custom root filesystem](/docs/tasks/custom-image).
+## Base image
 
-## How it works
-
-DicerVM images are OCI images built with a Dockerfile. You write a `FROM` line pointing at a base DicerVM image, add your `RUN` and `COPY` steps, then push the result to a container registry. DicerVM pulls the image at startup and uses it for every VM in the host group.
-
-The base images are listed in the [images reference](/docs/reference/images). For most x86_64 workloads:
+Start from the DicerVM image for the host's architecture:
 
 ```Dockerfile
 FROM ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest
 ```
-
-For arm64:
 
 ```Dockerfile
 FROM ghcr.io/dicervm/dicer-systemd:6.1-aarch64-latest
 ```
 
-## Example: Python sandbox
+The kernel comes from the image's `/boot/vmlinux`, so a derived image keeps it.
 
-A sandbox image with Python 3, pip, and common data libraries pre-installed:
+## Example: Python sandbox
 
 ```Dockerfile
 FROM ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest
 
 RUN apt-get update -qy \
-  && apt-get install -qy \
-    python3 \
-    python3-pip \
-    python3-venv \
+  && apt-get install -qy python3 python3-pip python3-venv \
   && apt-get clean
 ```
 
-Build and push:
+Build and push it:
 
 ```bash
-docker build -t ghcr.io/your-org/dicer-python:6.1.90-x86_64 .
-docker push ghcr.io/your-org/dicer-python:6.1.90-x86_64
+docker build -t ghcr.io/your-org/dicer-python:x86_64 .
+docker push ghcr.io/your-org/dicer-python:x86_64
 ```
 
-Then reference it in your DicerVM YAML:
+Use it for all host groups with `image:` under `config:`, or for one group with `image:` on the group:
 
 ```yaml
 config:
   host_groups:
     - name: sandbox
       count: 0
-      # ...
-  image: "ghcr.io/your-org/dicer-python:6.1.90-x86_64"
+      image: ghcr.io/your-org/dicer-python:x86_64
+  image: ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest
 ```
 
-## Things to know about Dockerfile builds
+The daemon pulls images through containerd without registry credentials, so the image must be public.
 
-DicerVM images run systemd as PID 1. During the Docker build, systemd is not running, so:
+## Dockerfile rules
 
-* Use `systemctl enable SERVICE` to configure a service to start on boot. Do not use `--now`
-* Avoid commands that need a running kernel or network stack
-* Do not change the `CMD` or `ENTRYPOINT`. DicerVM manages the boot process
+systemd is PID 1 in the VM but does not run during the build, so:
 
-For anything that cannot run inside a Dockerfile (e.g. commands that need networking or a running init system), use [userdata](/docs/tasks/userdata) to run the steps on first boot, or add a one-shot systemd unit.
+* Enable services with `systemctl enable SERVICE`, without `--now`.
+* Leave out steps that need a running kernel, network setup or init system. Run them with [userdata](/docs/tasks/userdata) on first boot, or a oneshot systemd unit.
+* Do not change `CMD` or `ENTRYPOINT`.
 
-See [Build a custom root filesystem](/docs/tasks/custom-image) for more detail.
+## Architecture
 
-## Watch the architecture
-
-If you are building on a Mac with Apple Silicon, Docker defaults to arm64 images. A DicerVM host running on x86_64 cannot boot an arm64 root filesystem, and the failure mode is not obvious. The VM may hang or kernel panic on boot.
-
-Options:
-
-* Use `docker buildx build --platform linux/amd64` to cross-compile locally. This works but is slower due to QEMU emulation inside Docker Desktop.
-* Build on a matching architecture: an x86_64 Linux machine, a CI runner, or a VM launched with DicerVM.
-
-If all your DicerVM hosts are arm64 (e.g. Raspberry Pi, Ampere), the reverse applies - build for `linux/arm64`.
-
-DicerVM images are not multi-arch. Each architecture needs its own image built natively on matching hardware. If you need to automate this, see [Publish your own images](/docs/platform/publish-images).
-
-::: info Private registries
-GHCR packages default to private. Either make the package public in GitHub's package settings, or configure `insecure_registry: true` in your DicerVM YAML if using a private registry without TLS.
-:::
+An x86_64 host cannot boot an arm64 root filesystem, and the other way round. Docker on Apple Silicon builds arm64 by default; use `docker buildx build --platform linux/amd64` or build on a matching machine. The images are not multi-arch: build and tag one per architecture.
 
 ## Test the image
 
-After pushing, restart DicerVM with the new image reference and create a sandbox:
-
 ```bash
-dicer new sandbox \
-  --count=0 \
-  > sandbox.yaml
+dicer new sandbox --count 0 > sandbox.yaml
 ```
 
-Edit `sandbox.yaml` and set the `image:` field to your custom image, then start DicerVM:
+Set `image:` in `sandbox.yaml` to your image, start the daemon, and check:
 
 ```bash
-sudo dicer up ./sandbox.yaml
+sudo dicer up sandbox.yaml
 ```
-
-Create a VM and verify the packages are present:
 
 ```bash
-export TOKEN=$(sudo cat /var/lib/dicer/auth/token)
-
-curl -sf -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -X POST http://127.0.0.1:8080/hostgroup/sandbox/nodes -d '{}'
-
-# Wait for agent, then check python is installed
-curl -sf -H "Authorization: Bearer $TOKEN" \
-  -X POST \
-  "http://127.0.0.1:8080/vm/sandbox-1/exec?cmd=python3&args=--version&stdout=true"
+dicer vm add sandbox --rm --wait
+dicer vm exec sandbox-1 -- python3 --version
 ```
 
-## Wrapping up
+`dicer image list` shows the images containerd holds for DicerVM and which VMs use them.
 
-Derived images let you trade a one-time build step for faster, more predictable sandbox boot times. Bake in everything your workload needs, publish it to GHCR, and let DicerVM pull it on startup.
+## See also
 
-See also:
-
-* [Build a custom root filesystem](/docs/tasks/custom-image) - full reference for Dockerfile-based image builds
-* [Images for microVMs](/docs/reference/images) - base image tags and availability
-* [Userdata](/docs/tasks/userdata) - run scripts on first boot for anything that cannot be baked into the image
-* [Storage backends](/docs/storage/overview) - ZFS and devmapper for near-instant boot from snapshots
+* [Publish your own images](/docs/platform/publish-images)
+* [Images for microVMs](/docs/reference/images)
+* [Userdata](/docs/tasks/userdata)
+* [Build once, fork many](/docs/platform/forking): prepare a VM and commit it instead of building an image

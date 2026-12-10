@@ -1,14 +1,10 @@
-<!-- TODO: rewrite for DicerVM -->
+# Publish your own images
 
-# Publish Your Own Images
+This GitHub Actions workflow builds a [derived image](/docs/platform/custom-images) and pushes it to GHCR.
 
-This page provides a GitHub Actions workflow for building and publishing a derived DicerVM image to GHCR. For how to write the Dockerfile itself, see [Build a custom image](/docs/platform/custom-images).
+## Workflow
 
-DicerVM images are not multi-arch. If you need arm64 images, add a separate job on an arm64 runner (`ubuntu-24.04-arm`) and tag accordingly (e.g. `aarch64-latest`).
-
-## GitHub Actions workflow
-
-Create `.github/workflows/publish-image.yaml`:
+`.github/workflows/publish-image.yaml`:
 
 ```yaml
 name: publish-image
@@ -48,16 +44,18 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/dicer-custom:x86_64-latest
 ```
 
-After pushing, update your DicerVM YAML to reference the new image:
+The images are not multi-arch. For arm64, add a job on an arm64 runner (`ubuntu-24.04-arm`) with `platforms: linux/arm64`, `FROM ghcr.io/dicervm/dicer-systemd:6.1-aarch64-latest` and its own tag, such as `aarch64-latest`.
+
+Then point the config at it:
 
 ```yaml
 config:
-  image: "ghcr.io/your-org/dicer-custom:x86_64-latest"
+  image: ghcr.io/your-org/dicer-custom:x86_64-latest
 ```
 
-GHCR packages default to private. Make the package public in your GitHub package settings, or set `insecure_registry: true` in your DicerVM YAML if you are using a private registry without TLS.
+GHCR packages are private by default. The daemon pulls without credentials, so make the package public in its GitHub settings.
 
 ## See also
 
-* [Build a custom image](/docs/platform/custom-images) - writing the Dockerfile
-* [Images for microVMs](/docs/reference/images) - base image tags and availability
+* [Build a custom image](/docs/platform/custom-images)
+* [Images for microVMs](/docs/reference/images)

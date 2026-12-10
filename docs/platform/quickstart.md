@@ -1,217 +1,173 @@
-<!-- TODO: rewrite for DicerVM -->
+# Quickstart
 
-# Quickstart: Create a Sandbox via API
+This page creates a VM, runs a command, copies files and deletes the VM, first with the `dicer` CLI and then with `curl`. Both use the same REST API. It assumes DicerVM is [installed](/docs/getting-started/install).
 
-This walkthrough covers the full sandbox lifecycle: create a VM, run a command, copy files, and delete it. It assumes DicerVM is already [installed](/docs/getting-started/install) and running.
+## Host group
 
-Each step leads with the `dicer` CLI and then shows the equivalent `curl` call. Both talk to the same REST API.
-
-## Set up a host group
-
-Create a host group with `count: 0` so no VMs are pre-allocated. The API creates them on demand.
+Write a config with one host group and no VMs at startup:
 
 ```bash
 dicer new sandbox \
-  --count=0 \
+  --count 0 \
   --graceful-shutdown=false \
   > sandbox.yaml
 ```
 
-Start DicerVM:
+`--graceful-shutdown=false` stops VMs at once instead of asking the guest to shut down, which suits throwaway VMs.
+
+Start the daemon:
 
 ```bash
-sudo dicer up ./sandbox.yaml
+sudo dicer up sandbox.yaml
 ```
 
-For the fastest boot times, add `--storage zfs` or `--storage devmapper` to the `dicer new` command. See [storage backends](/docs/storage/overview) for setup.
+## API token
 
-## Get the API token
-
-When authentication is enabled, DicerVM writes a bearer token to disk. The CLI reads it automatically; `curl` callers need to supply it themselves:
+With authentication on, the daemon writes a token to `/var/lib/dicer/auth/token` on first start. The CLI reads it when it can; otherwise pass it:
 
 ```bash
-export TOKEN=$(sudo cat /var/lib/dicer/auth/token)
+export DICER_TOKEN=$(sudo cat /var/lib/dicer/auth/token)
+export TOKEN=$DICER_TOKEN
 ```
 
-If you are calling from a remote host, copy the token over SSH:
+From another machine, copy it over SSH:
 
 ```bash
 export TOKEN=$(ssh user@dicer-host 'sudo cat /var/lib/dicer/auth/token')
 ```
 
-## Create a sandbox
-
-Block server-side until the in-guest agent is reachable, so the next command can run immediately:
+## Create a VM
 
 ```bash
-dicer vm add sandbox --wait --timeout 60s
+dicer vm add sandbox --wait --rm
 ```
 
-The equivalent `curl` passes `wait=agent` as a query parameter:
+```text
+Hostname: sandbox-1
+IP:       192.168.137.2
+```
+
+`--wait` returns once the guest agent answers. The CLI makes persistent VMs unless `--rm` is given; the API makes ephemeral VMs unless `persistent` is true. See [VM lifecycle](/docs/platform/lifecycle).
+
+With `curl`, `wait=agent` holds the response until the agent is ready:
 
 ```bash
 curl -sf -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
   -X POST \
   "http://127.0.0.1:8080/hostgroup/sandbox/nodes?wait=agent&timeout=60s" \
   -d '{}'
 ```
 
-Response:
-
 ```json
-{
-  "hostname": "sandbox-1",
-  "hostgroup": "sandbox",
-  "ip": "192.168.140.2/24",
-  "created_at": "2026-04-11T08:48:41.302713266Z",
-  "arch": "amd64",
-  "persistent": false
-}
+{"hostname":"sandbox-1","hostgroup":"sandbox","ip":"192.168.137.2/24","created_at":"2026-12-10T15:22:09.841202329Z","arch":"amd64","persistent":false}
 ```
 
-To override the host group defaults for CPU or RAM, use flags on the CLI:
+If the timeout passes first, the daemon answers `408` and deletes the VM.
+
+Ask for less CPU or RAM than the host group's defaults with `--cpus` and `--ram-gb`, or in the body:
+
+```json
+{"cpus": 1, "ram_bytes": 1073741824}
+```
+
+Asking for more than the host group's defaults gets `400`.
+
+Tags connect a VM to records in your system:
 
 ```bash
-dicer vm add sandbox --wait --cpus 4 --ram-gb 8
-```
-
-…or add them to the JSON body:
-
-```json
-{ "cpus": 4, "ram_bytes": 8589934592 }
-```
-
-CPU and RAM requests can match or be lower than the host group's defaults. Requests that exceed the defaults are rejected.
-
-Hostnames are auto-assigned (`sandbox-1`, `sandbox-2`, and so on). Use `tags` to track which VM belongs to which user or job in your system:
-
-```bash
-dicer vm add sandbox --wait --tag user=alice --tag job=convert-video-123
+dicer vm add sandbox --wait --rm --tag user=alice --tag job=convert-123
 ```
 
 ```json
-{ "tags": ["user=alice", "job=convert-video-123"] }
+{"tags": ["user=alice", "job=convert-123"]}
 ```
-
-Tags come back on every list response. See [VM Lifecycle](/docs/platform/lifecycle) for how to represent them in your product.
 
 ## Run a command
 
 ```bash
-dicer vm exec sandbox-1 uname -a
+dicer vm exec sandbox-1 -- uname -s
 ```
 
-The equivalent `curl`:
+The CLI runs the command through `/bin/bash -lc`, so pipes work in one quoted argument:
+
+```bash
+dicer vm exec sandbox-1 -- "head -2 /etc/os-release"
+```
+
+With `curl`, each argument is a separate `args` parameter. The response is newline-delimited JSON, streamed while the command runs:
 
 ```bash
 curl -sf -H "Authorization: Bearer $TOKEN" \
   -X POST \
-  "http://127.0.0.1:8080/vm/sandbox-1/exec?cmd=uname&args=-a&stdout=true&stderr=true"
+  "http://127.0.0.1:8080/vm/sandbox-1/exec?cmd=uname&args=-s"
 ```
 
 ```json
-{"timestamp":"2026-04-11T08:48:47Z","stdout":"Linux sandbox-1 6.1.90 #1 SMP x86_64 GNU/Linux\n"}
+{"timestamp":"2026-12-10T15:22:09.848897113Z","type":"started","pid":312,"started_at":"2026-12-10T15:22:09.848897113Z","exit_code":0}
+{"timestamp":"2026-12-10T15:22:09.849210962Z","type":"stdout","stdout":"Linux\n","exit_code":0}
+{"timestamp":"2026-12-10T15:22:09.849316912Z","type":"exit","pid":312,"ended_at":"2026-12-10T15:22:09.849319722Z","exit_code":0}
 ```
 
-The response is newline-delimited JSON, streamed as the command runs. The final frame carries the `exit_code`.
+`buffered=true` returns one object when the command has exited:
 
-For multi-word commands, let the shell parse:
+```json
+{"stdout":"Linux\n","pid":313,"started_at":"2026-12-10T15:22:09.854049046Z","ended_at":"2026-12-10T15:22:09.855116722Z","exit_code":0}
+```
+
+Without `uid`, commands run as the guest's default user (`ubuntu`); `uid=0` runs as root. `shell=/bin/bash` runs the command through a shell. See [Execute commands](/docs/tasks/execute-commands) and the [API reference](/docs/reference/api#execute-commands).
+
+## Copy files
 
 ```bash
-dicer vm exec sandbox-1 -- "cat /etc/os-release | head -3"
+echo "hello from the host" > greeting.txt
+dicer vm cp greeting.txt sandbox-1:/tmp/greeting.txt
+dicer vm cp sandbox-1:/tmp/greeting.txt greeting-back.txt
 ```
+
+With `curl`:
 
 ```bash
 curl -sf -H "Authorization: Bearer $TOKEN" \
-  -X POST \
-  "http://127.0.0.1:8080/vm/sandbox-1/exec?cmd=bash&args=-c&args=cat+/etc/os-release+|+head+-3&stdout=true"
-```
-
-See [execute commands](/docs/tasks/execute-commands) and the [API reference](/docs/reference/api#execute-commands) for options including `uid`, `gid`, `cwd`, and `stdin`.
-
-## Copy files in and out
-
-Copy a file into the VM:
-
-```bash
-echo "hello from the host" > /tmp/greeting.txt
-dicer vm cp /tmp/greeting.txt sandbox-1:/tmp/greeting.txt
-```
-
-```bash
-echo "hello from the host" | curl -sf \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/octet-stream" \
   -X POST \
   "http://127.0.0.1:8080/vm/sandbox-1/cp?path=/tmp/greeting.txt&mode=binary" \
-  --data-binary @-
-```
+  --data-binary @greeting.txt
 
-Copy the file back out:
-
-```bash
-dicer vm cp sandbox-1:/tmp/greeting.txt /tmp/greeting-back.txt
-```
-
-```bash
 curl -sf -H "Authorization: Bearer $TOKEN" \
-  -H "Accept: application/octet-stream" \
   "http://127.0.0.1:8080/vm/sandbox-1/cp?path=/tmp/greeting.txt&mode=binary"
 ```
 
-For directories, use `-r` on the CLI or `mode=tar` with `Content-Type: application/x-tar` on the API. See the [API reference](/docs/reference/api#copy-files-to-and-from-the-microvm) for details on uid, gid, and permissions.
+For directories, use `-r` with the CLI or `mode=tar` with the API. See [Copy files](/docs/tasks/copy-files).
 
-## Create a sandbox with userdata
+## Userdata
 
-Run a shell script at first boot, and block until it finishes with `--wait-userdata` (implies `--wait`):
+A userdata script runs once at first boot. `--wait-userdata` returns when it has finished:
 
 ```bash
-cat > /tmp/setup.sh <<'EOF'
+cat > setup.sh <<'SH'
 #!/bin/bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qy
-apt-get install -qy curl
-EOF
+apt-get install -qy jq
+SH
 
-dicer vm add sandbox --wait-userdata --timeout 5m --userdata-file /tmp/setup.sh
+dicer vm add sandbox --rm --wait-userdata --timeout 5m --userdata-file setup.sh
 ```
 
-The equivalent API call passes the userdata body and `wait=userdata`:
+With `curl`, pass the script in `userdata` and `wait=userdata`:
 
 ```bash
 curl -sf -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
   -X POST \
   "http://127.0.0.1:8080/hostgroup/sandbox/nodes?wait=userdata&timeout=5m" \
-  -d "{\"userdata\": $(jq -Rs . < /tmp/setup.sh)}"
+  -d "{\"userdata\": $(jq -Rs . < setup.sh)}"
 ```
 
-The daemon holds the response open via a single long-lived HTTP call into the guest agent. When it returns, your userdata has completed and the VM is ready to serve work. No client-side polling required.
-
-## Create a persistent sandbox
-
-By default sandboxes are ephemeral: they are destroyed when DicerVM shuts down. To create a VM that survives restarts and retains its disk, pass `--persistent`:
+## Delete the VM
 
 ```bash
-dicer vm add sandbox --wait --persistent
-```
-
-```bash
-curl -sf -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -X POST \
-  "http://127.0.0.1:8080/hostgroup/sandbox/nodes?wait=agent" \
-  -d '{"persistent": true}'
-```
-
-The `persistent` field is returned in list responses so your application can distinguish between ephemeral and persistent VMs. See [VM Lifecycle](/docs/platform/lifecycle) for the full semantics.
-
-## Delete the sandbox
-
-```bash
-dicer vm delete sandbox-1 sandbox
+dicer vm delete sandbox-1
 ```
 
 ```bash
@@ -221,19 +177,13 @@ curl -sf -H "Authorization: Bearer $TOKEN" \
 ```
 
 ```json
-{"disk_removed":"false","message":"VM deleted successfully"}
+{"message":"Node deleted","disk_removed":"true"}
 ```
 
-## Wrapping up
+## See also
 
-That covers the core loop: create a VM (blocking until it's ready), run commands, move files, delete the VM. Everything here maps to the [REST API reference](/docs/reference/api) and works the same from any language that can make HTTP calls.
-
-See also:
-
-* [VM Lifecycle](/docs/platform/lifecycle): ephemeral vs persistent, tags, host group semantics
-* [REST API reference](/docs/reference/api)
+* [VM lifecycle](/docs/platform/lifecycle)
 * [Go SDK](/docs/platform/go-sdk)
 * [TypeScript SDK](/docs/platform/typescript-sdk)
-* [Authentication](/docs/reference/api#authentication)
-* [Networking](/docs/reference/networking): CIDR ranges, bridges, and routing
-* [Storage backends](/docs/storage/overview): choosing between image, ZFS, and devmapper
+* [REST API reference](/docs/reference/api)
+* [Networking](/docs/reference/networking)

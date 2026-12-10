@@ -1,36 +1,28 @@
-<!-- TODO: rewrite for DicerVM -->
+# Example: video conversion (TypeScript)
 
-# Example: Video Conversion (TypeScript)
+This program uses the [TypeScript SDK](/docs/platform/typescript-sdk) to create a VM, install ffmpeg, transcode a video and stream the result back without writing it to the guest's disk.
 
-A full end-to-end example that uses the [TypeScript SDK](/docs/platform/typescript-sdk) to create a microVM, install ffmpeg, transcode a video, and stream the binary result back - without an intermediate file on the guest disk.
+The source is also in [`examples/ffmpeg/`](https://github.com/slicervm/sdk-ts/tree/master/examples/ffmpeg) in the SDK repository.
 
-The complete, runnable source is in [`examples/ffmpeg/`](https://github.com/slicervm/sdk-ts/tree/master/examples/ffmpeg) in the SDK repository.
+It uses:
 
-For the Go equivalent, see [Video Conversion (Go)](/docs/platform/video-conversion).
+- `wait: 'agent'`, so the VM is ready when `create()` returns
+- `vm.fs.writeFile()` to upload the input
+- `vm.execBuffered({ stdio: 'base64' })` to get binary output as a `Buffer`
+- a `finally` block to delete the VM
 
-## What this demonstrates
-
-- `client.vms.create()` returning a `VM` handle that owns all per-VM operations.
-- `vm.fs.writeFile()` - binary-safe file upload via native fs endpoints.
-- `vm.execBuffered({ stdio: 'base64' })` - binary output streamed back as a `Buffer`, no second file copy.
-- Server-side `wait: 'agent'` so the VM is ready the moment `create()` returns.
-- Deterministic cleanup in a `finally` block.
-
-## Set up DicerVM
-
-If you're on Linux, create a host group with no pre-allocated VMs:
+## Daemon
 
 ```bash
-dicer new sdk --count=0 --graceful-shutdown=false > sdk.yaml
-sudo dicer up sdk.yaml
-export SLICER_URL="http://127.0.0.1:8080"
-export SLICER_TOKEN="$(sudo cat /var/lib/dicer/auth/token)"
+dicer new sbox --count 0 --graceful-shutdown=false > sbox.yaml
+sudo dicer up sbox.yaml
 ```
 
-On DicerVM for Mac, the `sbox` host group is preconfigured:
+In another terminal:
 
 ```bash
-export SLICER_URL=~/slicer-mac/slicer.sock
+export SLICER_URL=http://127.0.0.1:8080
+export SLICER_TOKEN=$(sudo cat /var/lib/dicer/auth/token)
 ```
 
 ## Install the SDK
@@ -44,14 +36,12 @@ npm install -D tsx typescript @types/node
 
 ## Get an input video
 
-The example works with any video file. If you don't have one handy, generate a synthetic 3-second test pattern with ffmpeg - it's pure generated output, no copyright, and always reproducible:
+Any video file works. To generate a 3-second test pattern with ffmpeg on the host:
 
 ```bash
 ffmpeg -f lavfi -i testsrc=duration=3:size=640x480:rate=24 \
        -c:v libx264 -pix_fmt yuv420p input.mkv
 ```
-
-For real footage use your own file, or a public-domain source like NASA's [Image and Video Library](https://images.nasa.gov/).
 
 ## The program
 
@@ -149,20 +139,18 @@ Expected:
 
 Verify the result with `ffprobe output.mp4` - it should report H.264 at 720p.
 
-## Why `stdio: 'base64'`?
+## Binary output
 
-The default wire format for `exec` is UTF-8 text, which mangles arbitrary binary through JSON string escaping. `stdio: 'base64'` tells the daemon to base64-encode stdout/stderr frames; the SDK decodes them into `Buffer` values transparently. Without it you'd need to write the MP4 to a file in the VM and fetch it with a second `vm.fs.readFile` call - twice the disk I/O and a second round-trip.
+By default exec output is sent as text in JSON strings, which cannot carry arbitrary bytes. With `stdio: 'base64'` the daemon base64-encodes stdout and stderr, and the SDK decodes them into `Buffer` values. Without it, the MP4 would have to be written to a file in the VM and fetched with `vm.fs.readFile`.
 
-## Speeding this up
+## Faster runs
 
-Most of the wall time is `apt install ffmpeg`. For repeat runs:
+Most of the time goes into installing ffmpeg. To skip it:
 
-* [Build a custom image](/docs/platform/custom-images) with ffmpeg pre-installed.
-* Create the VM with `persistent: true` and relaunch it between jobs (`vm.shutdown()` → `vm.relaunch()`).
+* [build a custom image](/docs/platform/custom-images) with ffmpeg installed, or
+* install it once in a persistent VM, commit it and [fork](/docs/platform/forking) the commit for each job.
 
 ## See also
 
-* [TypeScript SDK reference](/docs/platform/typescript-sdk) - all methods and types.
-* [Video Conversion (Go)](/docs/platform/video-conversion) - same workflow, Go SDK.
-* [REST API reference](/docs/reference/api) - the underlying HTTP endpoints.
-* [Example source on GitHub](https://github.com/slicervm/sdk-ts/tree/master/examples/ffmpeg)
+* [TypeScript SDK](/docs/platform/typescript-sdk)
+* [Video conversion (Go)](/docs/platform/video-conversion)
