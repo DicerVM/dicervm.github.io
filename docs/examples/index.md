@@ -1,21 +1,15 @@
-<!-- TODO: rewrite for DicerVM -->
-
 # Examples
 
-These examples show complete setups you can build with DicerVM, from sandboxing coding agents to running a home lab DNS server or a Kubernetes cluster. Pick the ones that match what you want to do. You don't need any of the others to get value from DicerVM.
+Complete setups built on DicerVM. Each one stands on its own.
 
-Each example has been tested on DicerVM for Linux. Most also work on DicerVM for Mac, but some need adjustments, or need features only available in DicerVM for Linux, such as bridge-mode networking or PCI passthrough:
-
-* **Multiple VMs working together**, such as a Kubernetes cluster spread across several VMs. On DicerVM for Mac, VMs can't talk to each other directly, so run a single-node cluster instead, or set up an overlay network such as WireGuard through the host. See the DicerVM for Mac overview.
-* **GPUs and other PCI devices**, which are passed through to VMs on Linux hosts only.
-* **VMs on your LAN**, such as a router or DNS server that other devices connect to. These rely on Linux networking on the host.
+They use the `dicer-systemd` image (Ubuntu 24.04), which does not include arkade, Docker or Node.js; the examples install what they need. Most use bridge networking, where VMs have NAT to the internet and the host reaches them at `192.168.137.x`. In isolated mode with egress dropped, route installs through the [egress proxy](/docs/proxy/overview).
 
 ## Sections
 
-* **AI and agents** - run coding agents and local LLMs in isolated VMs.
-* **Containers and CI** - Docker, remote builds, Jenkins, and remote editors.
-* **Home lab and networking** - a PiHole ad blocker and a Linux router or firewall.
-* **Kubernetes** - from a single node to highly available, autoscaling, and multi-machine clusters.
-* **OpenFaaS** - serverless functions on K3s, or the all-in-one OpenFaaS Edge.
+* **AI and agents**: [coding agents](/docs/examples/coding-agents) in VMs.
+* **Containers and CI**: [Docker](/docs/examples/docker), [BuildKit](/docs/examples/buildkit), a [Jenkins](/docs/examples/jenkins) controller and [remote VS Code](/docs/examples/remote-vscode).
+* **Home lab**: a [Pi-hole](/docs/examples/pihole-adblock) ad blocker.
+* **Kubernetes**: [HA K3s](/docs/examples/ha-k3s) on one host and [K3s across machines](/docs/examples/multiple-machine-k3s).
+* **OpenFaaS**: [OpenFaaS on K3s](/docs/examples/openfaas) and [OpenFaaS Edge](/docs/examples/openfaas-edge).
 
-New to DicerVM? Start with the [walkthrough](/docs/getting-started/walkthrough), then come back here.
+New to DicerVM? Start with the [walkthrough](/docs/getting-started/walkthrough).

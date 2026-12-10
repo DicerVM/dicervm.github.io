@@ -1,48 +1,33 @@
-<!-- TODO: rewrite for DicerVM -->
-
 # Multiple machine Kubernetes
 
-In the [HA Kubernetes](/docs/examples/ha-k3s) and Large scale Kubernetes examples, we showed a single Kubernetes cluster running on a single DicerVM host.
+This example spreads one K3s cluster over VMs on two DicerVM hosts, for example to mix x86_64 and arm64 nodes, or to build a cluster larger than one machine holds.
 
-In this example, we'll show you spread Kubernetes clusters over multiple machines, each running DicerVM.
-
-1. You want a multi-arch Kubernetes cluster - with DicerVM on an x86_64 and Arm64 machine
-2. You want a much larger cluster than you can fit on any single machine
-
-The basic idea is that you run DicerVM on two or more machines, which manages its own set of VMs. These are put on distinct subnets to avoid IP address conflicts, then a rule is added to the routing table to enable inter-connectivity. This isn't limited to just Kubernetes, you could run any network-based product or service you like across multiple machines with this technique.
-
-> If I need a very large Kubernetes cluster I'll often run the control-plane on an x86_64 Ryzen 9 7900X machine, and the worker nodes on an Arm64 Ampere Altra machine like the Adlink AADP pictured above. The machine above has 96 Arm cores and 196GB RAM.
+Each host's VMs get their own subnet, and routes between the hosts connect them. The same approach works for any networked service.
 
 ## Install DicerVM on each machine
 
-First, install DicerVM on each machine, following the [installation instructions](/docs/getting-started/install).
-
-For storage, we'll use the `image` setting, however if you're going to create many nodes, consider using ZFS for an instant clone of the VM filesystem, and reduced disk space consumption through ZFS's snapshots and Copy On Write (CoW) feature.
+Follow the [installation instructions](/docs/getting-started/install) on each machine.
 
 ## Create a YAML file for each machine
 
-You need to dedicate one subnet per machine, so that there are no IP address conflicts.
-
-Then, you should ideally change the `name:` prefix of the host group, so that the machines have unique names.
-
-The first machine could use:
+Give each machine its own subnet and host group name, so addresses and hostnames do not clash. Machine A:
 
 ```bash
 dicer new k3s-a \
   --cpu 2 \
   --ram 4 \
-  --count=3 \
+  --count 3 \
   --cidr 192.168.137.0/24 \
   > k3s-a.yaml
 ```
 
-Then the second would have a different `name:` prefix, and a different network section.
+Machine B:
 
 ```bash
 dicer new k3s-b \
   --cpu 2 \
   --ram 4 \
-  --count=3 \
+  --count 3 \
   --cidr 192.168.138.0/24 \
   > k3s-b.yaml
 ```
@@ -61,34 +46,38 @@ sudo dicer up ./k3s-b.yaml
 
 ## Enable routing between the machines and VMs
 
-Now, you need to be careful here.
+`dicer vm route CONFIG` prints the `ip route add` command that sends the config's subnet through this host. Print it on each machine:
 
-Copy and paste the routing commands printed upon start-up.
+```bash
+# on machine A
+dicer vm route k3s-a.yaml
 
-1. On machine A, run the command from machine B
-2. On machine B, run the command from machine A
-3. On your workstation, which needs to access all of the VMs, run both commands
+# on machine B
+dicer vm route k3s-b.yaml
+```
+
+Run A's output on machine B and on your workstation, and B's output on machine A and on your workstation. Never run a machine's own route on itself. `--host-ip` sets the host address when the default (the interface with the default route) is not the one the other machines reach.
 
 ## Install Kubernetes with K3sup Pro
 
 On each host run the following:
 
 ```bash
-curl -SLsf http://127.0.0.1:8080/nodes > devices-a.json
+# on machine A
+curl -sSf -H "Authorization: Bearer $(sudo cat /var/lib/dicer/auth/token)" \
+  http://127.0.0.1:8080/nodes > devices-a.json
 
-curl -SLsf http://127.0.0.1:8080/nodes > devices-b.json
+# on machine B
+curl -sSf -H "Authorization: Bearer $(sudo cat /var/lib/dicer/auth/token)" \
+  http://127.0.0.1:8080/nodes > devices-b.json
 ```
-
-If you enabled authentication for the API, include the `-H "Authorization Bearer TOKEN"` header as printed out when DicerVM started up.
 
 Copy the two JSON files to your own workstation.
 
-Switch over to a terminal on your own workstation.
-
-[K3sup Pro](https://k3sup.dev) can support multiple devices.json files, the first file will be taken for the servers, the rest will be used as agents and installed in parallel.
+[K3sup Pro](https://k3sup.dev) takes several devices files: servers come from the first, and the rest are installed as agents in parallel.
 
 ```bash
-PRO=1 curl -sSL https://get.k3sup.dev | sudo sh
+curl -sSL https://get.k3sup.dev | PRO=true sudo -E sh
 ```
 
 ```bash
@@ -99,13 +88,13 @@ k3sup-pro plan --user ubuntu \
   --traefik=false
 ```
 
-After the plan.yaml file is generated, you can run `k3sup-pro apply` to setup the cluster.
+Then apply `plan.yaml`:
 
 ```bash
 k3sup-pro apply
 ```
 
-After a few moments, you can get the KUBECONFIG and merge it into your existing kubeconfig file:
+Merge the kubeconfig:
 
 ```bash
 mkdir -p ~/.kube
@@ -117,16 +106,10 @@ k3sup-pro get-config \
     --context dicer-multi
 ```
 
-Then you can run `kubectx dicer-multi` to switch to your new cluster and explore it with kubectl.
-
-If your two machines were different kinds of architecture, explore the labels applied with:
+Switch to it with `kubectl config use-context dicer-multi`. With mixed architectures, the nodes' labels show which is which:
 
 ```bash
 kubectl get nodes --show-labels
 ```
 
-Then you can deploy a Pod with a nodeSelector, or affinity/anti-affinity rule to control where your workloads run.
-
-For a number of quick Kubernetes applications to try out, see `arkade install --help`.
-
-The OpenFaaS CE app is quick to install and has a number of samples you can play with.
+Use a `nodeSelector` or affinity rules to place workloads.

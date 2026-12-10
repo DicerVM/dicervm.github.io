@@ -1,25 +1,8 @@
-<!-- TODO: rewrite for DicerVM -->
+# Jenkins
 
-## Jenkins
+This example runs a [Jenkins](https://www.jenkins.io/) controller in a VM, installed and configured by a userdata script with [Configuration as Code](https://plugins.jenkins.io/configuration-as-code/). Add build agents to it as you would to any Jenkins controller.
 
-[Jenkins](https://www.jenkins.io/) is a popular CI/CD tool with a rich history in the industry. Compared to newer products like GitHub Actions, it has much less complexity, and when used with DicerVM, jobs launch almost instantly.
-
-There are two use-cases for Jenkins with DicerVM:
-
-1. Run a Jenkins master and add build-slaves separately or via a public cloud plugin (EC2, GCE, etc)
-2. Add ephemeral build slaves to a Jenkins master (existing, or hosted in DicerVM)
-
-## Learn more
-
-Read how DicerVM works and compares to the Docker( Docker In Docker / Docker Socket), Kubernetes (privileged Pod), or EC2 (long start-up times), in our announcement on the [Actuated blog](https://actuated.com/blog/bringing-firecracker-to-jenkins)
-
-Watch a video walkthrough on our [YouTube channel](https://www.youtube.com/watch?v=LSUVBGfzf3s).
-
-<iframe width="560" height="315" src="https://www.youtube.com/embed/LSUVBGfzf3s?si=8bZhRXRVUT9RlEHW" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
-
-## 1. Run a Jenkins master
-
-You can run a Jenkins master within a DicerVM microVM, and have everything set up for you automatically via a userdata script.
+## Userdata
 
 Create `setup-master.sh`:
 
@@ -54,7 +37,7 @@ if command -v apt-get >/dev/null 2>&1; then
     apt-get install -qy --no-install-recommends \
       jenkins
 else
-  echo "This setup script targets Debian/Ubuntu (apt). If you need RHEL/Alma/Oracle/Rocky Linux, reach out to us via Discord."
+  echo "This script needs apt (Debian or Ubuntu)."
   exit 1
 fi
 
@@ -74,7 +57,7 @@ CCFG_DIR="/var/lib/jenkins/casc_configs"
 mkdir -p "$CCFG_DIR"
 cat > "${CCFG_DIR}/jenkins.yaml" <<'YAML'
 jenkins:
-  systemMessage: "Jenkins bootstrapped by DicerVM.com\n"
+  systemMessage: "Jenkins bootstrapped by userdata\n"
   mode: EXCLUSIVE
   numExecutors: 0
   remotingSecurity:
@@ -147,325 +130,46 @@ echo " Admin credentials are in: /home/ubuntu/jenkins-admin.txt"
 echo "======================================================"
 ```
 
-You can customise the script as you wish, and the admin password will be printed out to the console during VM creation.
+The script generates an admin password and saves it in `/home/ubuntu/jenkins-admin.txt`.
 
-Now create a jenkins-master.yaml file:
+## VM config
 
 ```bash
-dicer new jenkins-master \
-  --storage image \
-  --storage-size 25G \
+dicer new jenkins \
   --count 1 \
   --cpu 2 \
   --ram 4 \
-  --api-bind 0.0.0.0 \
   --userdata-file setup-master.sh \
-  > jenkins-master.yaml
+  > jenkins.yaml
+sudo dicer up jenkins.yaml
 ```
 
-The disk size, vCPU and RAM can be adjusted as needed.
+`dicer new` adds your `~/.ssh/*.pub` keys; `--github USER` or `--ssh-key KEY` add others. VMs created from `count:` are persistent, so Jenkins and its jobs survive daemon restarts.
 
-You can provide one or more SSH keys via:
-
-* `--github` - Your GitHub username, used to fetch your public SSH keys from your profile
-* `--ssh-key` - One or more SSH public ssh keys (all on one line) to add to the VM
-
-Now create the VM:
+The serial log, `/var/log/dicer/jenkins-1.txt`, shows the install. When it has finished, read the credentials:
 
 ```bash
-sudo dicer up ./jenkins-master.yaml
+dicer vm exec jenkins-1 -- cat /home/ubuntu/jenkins-admin.txt
 ```
 
-You can run an interactive shell into the VM and read the password file directly from `/home/ubuntu/jenkins-admin.txt`:
-
-```bash
-$ dicer vm shell jenkins-master-1
-
-Connecting to VM: jenkins-master-1
-Connected! Press Ctrl+] to exit.
-Welcome to Ubuntu 22.04.5 LTS (GNU/Linux 6.1.90 x86_64)
-
-root@jenkins-master-1:/root# cat /home/ubuntu/jenkins-admin.txt
-
+```text
 Jenkins URL: http://192.168.137.2:8080/
 Username:    admin
 Password:    ......
 ```
 
-Open the URL in a browser and go to the Settings page.
+## Configure Jenkins
 
-Add any plugins you want, and create jobs as needed.
+Open the URL in a browser and log in.
 
-At a minimum, you should install the Pipeline plugin to allow pipeline jobs to run.
+1. Install the Pipeline plugin under "Manage Jenkins", "Plugins", if it is not there yet.
+2. Under "Manage Jenkins", "System", check that "Jenkins URL" matches the URL you use in the browser, and save it again even if it does. Jenkins needs it to build links for agents.
+3. The script sets the built-in node's executors to 0 and its label to `system`, so jobs do not run on the controller. Add agents to run them.
 
-Go to "Manage Jenkins" -> "Manage Plugins" and install the "Pipeline" plugin.
+From another machine on the LAN, add a route to the VM's subnet through the DicerVM host; `dicer vm route jenkins.yaml` prints the command.
 
-Then, make sure the URL is set for Jenkins itself:
-
-1. Go to "Manage Jenkins" -> "Configure System"
-2. Scroll down to "Jenkins Location"
-3. Set the "Jenkins URL" to the same URL you used to access Jenkins in your browser
-4. Save the configuration.
-
-If you're able, it's also worth disabling the built-in system executors:
-
-1. Go to "Manage Jenkins" -> "Configure System"
-2. Scroll down to "Number of executors"
-3. Set it to `0`
-4. Add a label of "system"
-5. Under "Usage" select "Only build jobs with label expressions matching this node"
-6. Save the configuration.
-
-This ensures that no jobs run on the master itself, which is a best practice for Jenkins installations.
-
-## 2. Run ephemeral Jenkins build slaves in DicerVM via API
-
-In Jenkins, a "Cloud" is simply an API that can add and remove build agents (slaves) on demand.
-
-We built one that can talk to a dicer API endpoint to create and destroy VMs as needed.
-
-Set up another DicerVM instance, ideally on another machine on the same network, or with access via an overlay network like a VPN (Wireguard/OpenVPN).
+## Logs
 
 ```bash
-dicer new slave \
-  --storage zfs \
-  --persistent false \
-  --count 0 \
-  --cpu 2 \
-  --ram 8 \
-  --cidr 192.168.138.1/24 \
-  --api-bind 0.0.0.0 \
-  --userdata-file setup-master.sh \
-  --graceful-shutdown  false \
-  > jenkins-slave.yaml
+dicer vm exec jenkins-1 -- sudo journalctl -u jenkins.service -f
 ```
-
-* `--count` - set to `0` because slaves are added via the Java Plugin as required
-* `--storage` - use `zfs` for best performance when starting up new slaves, or `image` for quick experimentation
-* `--ssh-keys` - add any public keys you want to be able to SSH into the slave VMs - we recommend this over `--github` since it's much faster than querying GitHub for every launch
-* `--graceful-shutdown false` - slaves are ephemeral so we don't need to wait for a graceful shutdown - it will be destroyed immediately when the job is done
-
-We recommend that you use ZFS-backed storage for the slaves because with ZFS, a snapshot is unpacked when DicerVM starts up and it can be cloned instantly.
-
-If you don't have time to set up ZFS and are only experimenting, then you can make the following change (but it may add a few seconds to each launch time):
-
-```diff
--      storage: zfs
-+      storage: image
-+      storage_size: 20G
-```
-
-If you're running on the same host as the Jenkins master, ensure that the API and SSH ports don't conflict with the master instance.
-
-```diff
-  api:
-    enabled: true
-+   port: 8081
-    bind_address: "0.0.0.0:"
-
-  ssh:
-    bind_address: "127.0.0.1:"
-+   port: 2223
-```
-
-### 2.1 Create a custom image for the Jenkins slaves
-
-If you want to pre-install any software on the slave images, you can create your own Dockerfile that extends the base DicerVM image.
-
-By pre-loading the JRE, we can speed up Jenkins slave startup times by skipping an installation of Java on every boot. We may produce an image with the JRE pre-installed in a future release, but most teams tend to want to add something like Docker or Terraform into their slave images.
-
-This image is available via CI/CD as: [`ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest`](https://ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest)
-
-```Dockerfile
-FROM ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest
-
-RUN apt-get update -qy && \
-  apt-get install -qy  --no-install-recommends \
-  curl \
-  ca-certificates \
-  openjdk-17-jre-headless
-
-RUN useradd -m -s /bin/bash jenkins && \
-  echo 'jenkins ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/jenkins && \
-  chmod 440 /etc/sudoers.d/jenkins
-```
-
-If you also wanted Docker, and basic Kubernetes tooling, you can add the following *extra* lines, which is also available via CI/CD as: [`ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest`](https://ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest)
-
-```Dockerfile
-RUN arkade get \
-  --path=/usr/local/bin/ \
-  --quiet \
-  k3sup \
-  kubectl \
-  helm \
-  kubectx \
-  kind
-
-RUN curl -sLS https://get.docker.com | sh && \
-  usermod -aG docker jenkins && \
-  chmod +x /usr/local/bin/*
-
-RUN systemctl disable regen-ssh-host-keys && \
-    systemctl disable ssh && \
-    systemctl disable sshd && \
-    systemctl disable docker
-
-```
-
-We disable docker in order to make the slave start faster, however Docker can still be activated via systemd's socket activation when needed.
-
-Then build and publish the image to your own container registry.
-
-Edit your `jenkins-slaves.yaml` file to use your custom image:
-
-```diff
--  image: "ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest"
-+  image: "ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest"
-```
-
-Then you only need to relaunch the DicerVM slave instance for the new packages to be available.
-
-### 2.2 Start up the DicerVM slave instance
-
-Create the DicerVM instance for the slaves:
-
-```bash
-sudo dicer up ./jenkins-slaves.yaml
-```
-
-If your master and slave are running on different hosts, make sure you run the routing commands (`ip route add`) that are printed out on start up.
-
-* Master range: 192.168.131.0/24 (255 IP addresses, only one is needed)
-* Slave range: 192.168.138.0/24 (255 IP addresses)
-
-If they are both on the same host, then you must not run those commands.
-
-### 2.3 Add the DicerVM Cloud to Jenkins
-
-Add the "DicerVM VM Cloud" plugin to your Jenkins master via the plugins page.
-
-Upload the `dicer-vm-cloud.hpi` file you received from our team.
-
-Then go to "Manage Jenkins" -> "Configure System" and scroll down to the "Cloud" section.
-
-Add a new Cloud, pick "DicerVM VM Cloud".
-
-Enter all the details including the API endpoint for the DicerVM instance running the slaves, and its API token (the location is printed upon start-up).
-
-### 2.4 Example Pipeline jobs
-
-For every `pipeline` job you create, you need the following directive:
-
-```
-pipeline {
-  agent { label 'dicer'}
-  options { timeout(time: 2, unit: 'MINUTES') }
-```
-
-Now run a quick test job:
-
-```
-pipeline {
-  agent { label 'dicer'}
-  options { timeout(time: 2, unit: 'MINUTES') }
-    stages {
-    stage('Build') { steps { sh '''
-cat /etc/hostname
-    ''' } }
-  }
-}
-```
-
-If you see the VM launch, and the runner get created in Jenkins, but it's not able to connect, check the log file for the VM itself under `/var/log/dicer/`. It should be called `slave-1.txt` if it's the first launch so far.
-
-Here's an example that runs a container via Docker:
-
-```
-pipeline {
-  agent { label 'dicer'}
-  options { timeout(time: 2, unit: 'MINUTES') }
-
-  stages {
-    stage('Build') { steps { sh '''
-sudo systemctl start docker
-docker run -i alpine:latest ping -c 4 google.com
-    ''' } }
-  }
-}
-```
-
-Another example that installs Kubernetes via K3s and installs OpenFaaS Community Edition (CE):
-
-```
-pipeline {
-  agent { label 'dicer'}
-  options { timeout(time: 2, unit: 'MINUTES') }
-
-  stages {
-    stage('Build') { steps { sh '''
-export PATH=$PATH:$HOME/.arkade/bin
-
-arkade get k3sup kubectl --progress=false
-
-export KUBECONFIG=`pwd`/kubeconfig
-
-k3sup install --local --no-extras
-k3sup ready --attempts 5 --pause 100ms
-
-kubectl get nodes -o wide
-kubectl get pods -A -o wide
-
-arkade install openfaas
-
-kubectl get deploy -n openfaas -o wide
-''' } }
-  }
-
-}
-```
-
-The rest is up to you.
-
-### 3. Questions and support
-
-If you have any questions or notice anything unexpected, reach out to us via our support channels. Use Discord for standard DicerVM tiers, email for paid support plans, and Slack/Email for Enterprise.
-
-**Is the Jenkins URL empty or nil?**
-
-You can then navigate to the Jenkins URL in your web browser to access the Jenkins master using the IP address from the YAML file i.e.
-
-```
-http://192.168.137.2:8080/
-```
-
-Even if you already see this string, re-enter it and hit Save. Otherwise Jenkins won't be able to generate correct links later on for build slaves.
-
-**Are you having issues with the build slaves?**
-
-Find out whether there are networking or other issues with the following
-
-* Check the logs of the jenkins server on the master
-
-```bash
-dicer vm shell jenkins-master-1
-sudo journalctl -u jenkins.service -f
-```
-
-* Check the logs of the slave VM if it is booting
-
-```bash
-sudo cat /var/log/dicer/slave-1.txt
-```
-
-**Check networking/routing**
-
-If your two DicerVM instances are running on different machines, make sure you ran the `ip route` commands as directed.
-
-To verify the routes on either machine use `ping` between the two `.1` IP addresses i.e. `ping 192.168.138.1` from the master host, and `ping 192.168.137.1` from the slave host.
-
-**Check the proper DicerVM URL was given for the DicerVM Cloud**
-
-So long as you haven't changed anything in the tutorial, the DicerVM URL should be `http://192.168.141.1:8082`.
-
-The token is read from `/var/dicer/auth/token`.

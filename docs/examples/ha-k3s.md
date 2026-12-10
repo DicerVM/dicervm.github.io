@@ -1,10 +1,8 @@
-<!-- TODO: rewrite for DicerVM -->
+# Highly available Kubernetes with K3s
 
-# Highly Available (HA) Kubernetes with K3s
+This example sets up a three-node K3s cluster with [K3sup Pro](https://k3sup.dev) from your workstation. An optional load balancer on the DicerVM host spreads API, HTTP and HTTPS traffic across the nodes.
 
-The following example sets up a 3x Node Kubernetes cluster using K3s. As an optional step, you can set up a Load Balancer running on the DicerVM host to distribute traffic across the nodes for the API server and HTTP/HTTPS.
-
-If you would like to try out a smaller cluster first, you can simply change the `count` from `3` to `1` when saving the file below.
+For a single node, use `--count 1`.
 
 Create `k3s-ha.yaml`:
 
@@ -12,12 +10,13 @@ Create `k3s-ha.yaml`:
 dicer new k3s \
   --cpu 2 \
   --ram 4 \
-  --count=3 \
+  --count 3 \
   --cidr 192.168.137.0/24 \
   > k3s-ha.yaml
+sudo dicer up k3s-ha.yaml
 ```
 
-The IP addresses of the VMs will be as follows:
+`dicer new` adds your `~/.ssh/*.pub` keys, which K3sup uses to log in as `ubuntu`. The VMs get these addresses:
 
 * `192.168.137.2`
 * `192.168.137.3`
@@ -31,19 +30,16 @@ Download K3sup Pro:
 curl -sSL https://get.k3sup.dev | PRO=true sudo -E sh
 ```
 
-If you want to leave off `sudo`, then just move the `k3sup-pro` binary into your `$PATH` variable manually.
-
-Next, on the host where dicer is running, get the devices file from DicerVM's API:
+On the DicerVM host, save the VM list from the API:
 
 ```bash
-curl -sLS http://127.0.0.1:8080/nodes > devices.json
+curl -sSf -H "Authorization: Bearer $(sudo cat /var/lib/dicer/auth/token)" \
+  http://127.0.0.1:8080/nodes > devices.json
 ```
 
-Copy devices.json back to your workstation.
+Copy `devices.json` to your workstation. If the workstation is another machine, add a route to the VMs' subnet through the DicerVM host; `dicer vm route k3s-ha.yaml` prints the command.
 
-On your workstation, add any routes that are specified so you can access the VMs on their own network.
-
-Check the options like disabling Traefik, so that you can install Ingress Nginx or Istio instead.
+Create a plan. `--traefik=false` leaves out Traefik, for example to install another ingress controller:
 
 ```bash
 k3sup-pro plan --help
@@ -51,13 +47,7 @@ k3sup-pro plan --help
 k3sup-pro plan --traefik=false --user ubuntu
 ```
 
-This will generate a plan.yaml file, you can review and edit it.
-
-Next, run `k3sup-pro apply`.
-
-This will install the first server, then server 2 and 3 in parallel.
-
-Finally run:
+Review `plan.yaml`, then run `k3sup-pro apply`. It installs the first server, then the other two in parallel. Merge the kubeconfig:
 
 ```bash
 mkdir -p ~/.kube
@@ -69,17 +59,11 @@ k3sup-pro get-config \
  --context dicer-k3s-ha
 ```
 
-Then you can run `kubectx dicer-k3s-ha`, and start using kubectl.
+Switch to it with `kubectl config use-context dicer-k3s-ha`.
 
-Your cluster is running in HA mode.
+## Load balancer
 
-## Create a HA LoadBalancer for the VMs
-
-If you would like to create a load balancer for the microVMs, you can do so using the mixctl add-on.
-
-```
-arkade get mixctl
-```
+[mixctl](https://github.com/inlets/mixctl) is a TCP load balancer. Install it on the DicerVM host, for example with `arkade get mixctl`.
 
 Create a config named `k3s.yaml`:
 
@@ -111,9 +95,7 @@ rules:
 
 Then run `mixctl ./k3s.yaml`
 
-Finally, revisit your plan so each server obtains a TLS certificate for the Kubernetes API server for the IP address of the DicerVM host.
-
-So if the DicerVM host were 192.168.1.100:
+Add the DicerVM host's address to the API server certificate, here `192.168.1.100`:
 
 ```bash
 k3sup-pro plan --tls-san 192.168.1.100 \
@@ -122,6 +104,4 @@ k3sup-pro plan --tls-san 192.168.1.100 \
 k3sup-pro apply
 ```
 
-Then edit your `~/.kube/config` file and replace `192.168.137.2:6443` with `192.168.1.100:6443`.
-
-Now every time you run `kubectl`, you'll see mixctl balance traffic across all three servers.
+In `~/.kube/config`, replace `192.168.137.2:6443` with `192.168.1.100:6443`. `kubectl` then goes through mixctl to all three servers.

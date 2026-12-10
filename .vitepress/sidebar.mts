@@ -160,7 +160,7 @@ export const sidebar: DefaultTheme.SidebarItem[] = [
         "link": "/docs/platform/quickstart"
       },
       {
-        "text": "VM Lifecycle",
+        "text": "VM lifecycle",
         "link": "/docs/platform/lifecycle"
       },
       {
@@ -201,7 +201,7 @@ export const sidebar: DefaultTheme.SidebarItem[] = [
         ]
       },
       {
-        "text": "OpenAPI Spec",
+        "text": "OpenAPI spec",
         "link": "/docs/platform/openapi"
       },
       {
@@ -226,7 +226,7 @@ export const sidebar: DefaultTheme.SidebarItem[] = [
         "text": "AI and agents",
         "items": [
           {
-            "text": "Sandboxing Coding Agents",
+            "text": "Sandboxing coding agents",
             "link": "/docs/examples/coding-agents"
           }
         ]
@@ -243,20 +243,20 @@ export const sidebar: DefaultTheme.SidebarItem[] = [
             "link": "/docs/examples/buildkit"
           },
           {
-            "text": "Run Jenkins for CI/CD",
+            "text": "Jenkins",
             "link": "/docs/examples/jenkins"
           },
           {
-            "text": "Remote VSCode",
+            "text": "Remote VS Code",
             "link": "/docs/examples/remote-vscode"
           }
         ]
       },
       {
-        "text": "Home lab and networking",
+        "text": "Home lab",
         "items": [
           {
-            "text": "PiHole Adblocker",
+            "text": "Pi-hole ad blocker",
             "link": "/docs/examples/pihole-adblock"
           }
         ]
@@ -265,11 +265,11 @@ export const sidebar: DefaultTheme.SidebarItem[] = [
         "text": "Kubernetes",
         "items": [
           {
-            "text": "HA Kubernetes",
+            "text": "HA K3s",
             "link": "/docs/examples/ha-k3s"
           },
           {
-            "text": "Multiple machine Kubernetes",
+            "text": "K3s across machines",
             "link": "/docs/examples/multiple-machine-k3s"
           }
         ]
@@ -282,7 +282,7 @@ export const sidebar: DefaultTheme.SidebarItem[] = [
             "link": "/docs/examples/openfaas"
           },
           {
-            "text": "OpenFaaS Edge (All-In-One)",
+            "text": "OpenFaaS Edge",
             "link": "/docs/examples/openfaas-edge"
           }
         ]

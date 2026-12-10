@@ -70,7 +70,7 @@ sudo ./target/release/dicer up examples/dicer.yaml`
 const services = [
   { title: 'Docker', text: 'Docker installed by userdata or built into a custom image.', link: '/docs/examples/docker' },
   { title: 'Remote builds', text: 'A BuildKit instance in a VM for remote image builds.', link: '/docs/examples/buildkit' },
-  { title: 'Jenkins', text: 'A Jenkins controller, or ephemeral build agents for an existing one.', link: '/docs/examples/jenkins' },
+  { title: 'Jenkins', text: 'A Jenkins controller installed and configured by userdata.', link: '/docs/examples/jenkins' },
   { title: 'Kubernetes', text: 'A three-node k3s cluster with an optional load balancer.', link: '/docs/examples/ha-k3s' },
   { title: 'OpenFaaS', text: 'OpenFaaS CE or Pro with faas-cli, helm and stern.', link: '/docs/examples/openfaas' },
   { title: 'Pi-hole', text: 'A DNS ad blocker for the home network, set up by userdata.', link: '/docs/examples/pihole-adblock' },

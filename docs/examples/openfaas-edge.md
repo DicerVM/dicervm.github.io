@@ -1,16 +1,14 @@
-<!-- TODO: rewrite for DicerVM -->
+# OpenFaaS Edge
 
-# OpenFaaS Edge in dicer
+This example sets up a VM with [OpenFaaS Edge](https://docs.openfaas.com/edge/overview/) deployed along with the [OpenFaaS Function Builder API](https://docs.openfaas.com/edge/builder/).
 
-Follow this guide to setup a pre-configured microVM with [OpenFaas Edge](https://docs.openfaas.com/edge/overview/) deployed along with the [OpenFaaS Function Builder API](https://docs.openfaas.com/edge/builder/).
-
-After following the steps in this example you will be able to build and deploy functions to faasd directly from the VM or access the gateway and function builder from other machines by using the VM's IP.
+Functions can then be built and deployed from the VM, or from other machines through the VM's IP address.
 
 ## Userdata
 
 Create `openfaas-edge.sh`.
 
-By default the script installs OpenFaaS Edge a private registry and the [OpenFaaS Function Builder API](https://docs.openfaas.com/edge/builder/) as additional services. Select which services to install by changing the environment variables in the script configuration section.
+By default the script installs OpenFaaS Edge, a private registry and the [OpenFaaS Function Builder API](https://docs.openfaas.com/edge/builder/) as additional services. The variables in the configuration section select them.
 
 Available configuration options:
 
@@ -19,9 +17,8 @@ Available configuration options:
 | INSTALL_REGISTRY | Install a private registry | `true` |
 | INSTALL_BUILDER | Install the OpenFaaS Function Builder API | `true` |
 
-::: info OpenfaaS Edge license
-DicerVM subcriptions or GitHub sponsorship does not include the function builder addon for OpenFaaS Edge.
-A separate [OpenFaaS Edge license](https://www.openfaas.com/pricing/) is required to use the function builder.
+::: info OpenFaaS Edge license
+OpenFaaS Edge and its function builder need a license from OpenFaaS Ltd; see [OpenFaaS pricing](https://www.openfaas.com/pricing/).
 :::
 
 ```bash
@@ -48,43 +45,24 @@ export INSTALL_BUILDER=true
 # SYSTEM PREPARATION and OpenFaaS Edge Installation
 #==============================================================================
 
-has_dnf() {
-  [ -n "$(command -v dnf)" ]
-}
-
-has_apt_get() {
-  [ -n "$(command -v apt-get)" ]
-}
-
 echo "==> Configuring system packages and dependencies..."
 
-if $(has_apt_get); then
-  export HOME=/home/ubuntu
+export HOME=/home/ubuntu
 
-  sudo apt update -y
+# arkade is not in the dicer-systemd image
+curl -SLs https://get.arkade.dev | sh
 
-  # Configure iptables-persistent to avoid interactive prompts
-  echo iptables-persistent iptables-persistent/autosave_v4 boolean false | sudo debconf-set-selections
-  echo iptables-persistent iptables-persistent/autosave_v6 boolean false | sudo debconf-set-selections
+sudo apt update -y
 
-  arkade oci install --path . ghcr.io/openfaasltd/faasd-pro-debian:latest
-  sudo apt install ./openfaas-edge-*-amd64.deb --fix-broken -y
+# Configure iptables-persistent to avoid interactive prompts
+echo iptables-persistent iptables-persistent/autosave_v4 boolean false | sudo debconf-set-selections
+echo iptables-persistent iptables-persistent/autosave_v6 boolean false | sudo debconf-set-selections
 
-  if [ "${INSTALL_REGISTRY}" = "true" ]; then
-    sudo apt install apache2-utils -y
-  fi
-elif $(has_dnf); then
-  export HOME=/home/dicer
+arkade oci install --path . ghcr.io/openfaasltd/faasd-pro-debian:latest
+sudo apt install ./openfaas-edge-*-amd64.deb --fix-broken -y
 
-  arkade oci install --path . ghcr.io/openfaasltd/faasd-pro-rpm:latest
-  sudo dnf install openfaas-edge-*.rpm -y
-
-  if [ "${INSTALL_REGISTRY}" = "true" ]; then
-    sudo dnf install httpd-tools -y
-  fi
-else
-    fatal "Could not find apt-get or dnf. Cannot install dependencies on this OS."
-    exit 1
+if [ "${INSTALL_REGISTRY}" = "true" ]; then
+  sudo apt install apache2-utils -y
 fi
 
 # Install faas-cli
@@ -313,11 +291,9 @@ dicer new of-edge \
   --userdata-file ./openfaas-edge.sh \
   > openfaas-edge.yaml
 ```
-The dicer config will be adapted from the [walkthrough](/docs/getting-started/walkthrough). When you create the YAML, name it `openfaas-edge.yaml`.
+`dicer new` adds your `~/.ssh/*.pub` keys; `--ssh-key` or `--github USER` add others, for SSH access to the VM.
 
-Optionally use  the `--ssh-key` or `--github` flags to add an additional ssh key so you can connect via SSH to deploy functions, review the logs, and access check the status of the faasd services.
-
-The userdate script provided in this guide can be used with both Ubuntu and Rocky Linux. You can change user the `--image` flag to swith the image to your preferred OS. An overview of the available images can be found [here](/docs/reference/images).
+The script installs the amd64 package, so it needs an x86_64 host.
 
 ## Run OpenFaaS Edge
 
@@ -327,7 +303,7 @@ Start the VM:
 sudo dicer up ./openfaas-edge.yaml
 ```
 
-Login to the VM and activate faasd using a static license key are by running faasd activate.
+Log in to the VM and add the license.
 
 Users with a paid OpenFaaS Edge entitlement can create their license key as follows:
 
@@ -335,14 +311,14 @@ Users with a paid OpenFaaS Edge entitlement can create their license key as foll
 sudo nano /var/lib/faasd/secrets/openfaas_license
 ```
 
-For personal use, GitHub Sponsors of @openfaas can run:
+For personal use, GitHub Sponsors of OpenFaaS can run:
 
 ```sh
 sudo faasd github login
 sudo faasd activate
 ```
 
-Restart faasd and the faad-provider after adding the license key:
+Restart faasd and faasd-provider after adding the license:
 
 ```sh
 sudo systemctl restart faasd faasd-provider
@@ -350,9 +326,7 @@ sudo systemctl restart faasd faasd-provider
 
 ## Build and deploy a function within the VM
 
-Login in to the VM over ssh to perform a test build on the VM directly.
-
-Once you connected to the VM authenticate the faas-cli for gateway access:
+To build in the VM, open a shell there and log in to the gateway:
 
 ```sh
 sudo cat "/var/lib/faasd/secrets/basic-auth-password" \
@@ -393,7 +367,7 @@ ssh ubuntu@192.168.137.2 "sudo cat /var/lib/faasd/secrets/basic-auth-password" \
 
 Note that the `OPENFAAS_URL` is configured to use the VM's IP address.
 
-Deploy a function form the function store:
+Deploy a function from the store:
 
 ```sh
 faas-cli store deploy nodeinfo
@@ -437,7 +411,7 @@ curl -s http://192.168.137.2:8080/function/pytest
 
 ### Access the registry
 
-The be able to push and pull function from the image registry directly you need to add the VM IP address to your hosts file and login with docker.
+To push and pull images from the registry directly, add the VM's address to your hosts file and log in with Docker.
 
 Add a new entry to your hosts file that points to the registry:
 
@@ -453,7 +427,7 @@ The registry has to be added as an insecure registry in the docker daemon config
 }
 ```
 
-Get get the registry password from the VM and login with docker:
+Get the registry password from the VM and login with docker:
 
 ```sh
 ssh ubuntu@192.168.137.2 "sudo cat ./registry-password.txt" > ./registry-password.txt
