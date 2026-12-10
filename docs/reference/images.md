@@ -1,0 +1,32 @@
+<!-- TODO: rewrite for DicerVM -->
+
+# Images for DicerVM MicroVMs
+
+Images for DicerVM are built with a Dockerfile, and [can be extended](/docs/tasks/custom-image) with additional layers.
+
+It is also possible to build completely different images from scratch, however this is not recommended or documented at this time. So if you need a different OS, reach out to the team via Discord and request it there.
+
+[QEMU](https://www.qemu.org/) is required to mount a PCI device such as an Nvidia GPU into a microVM. In all other cases, Firecracker is preferred.
+
+Generally, DicerVM makes use of systemd to run, tune, and manage services and background agents. It is technically possible to use other init systems such as openrc, reach out if this is a core requirement for your usage.
+
+Image availability:
+
+| Operating System | Firecracker (x86_64) | Firecracker (arm64) | QEMU (x86_64) | QEMU (arm64) |
+| - | - | - | - | - |
+| Ubuntu 22.04 | :white_check_mark: | :white_check_mark: | :white_check_mark: | :cross_mark: |
+| Ubuntu 24.04 | :white_check_mark: | :cross_mark: | :cross_mark: | :cross_mark: |
+| Rocky Linux 9 | :white_check_mark: | :cross_mark: | :cross_mark: | :cross_mark: |
+| Arch Linux | :white_check_mark: | :cross_mark: | :cross_mark: | :cross_mark: |
+
+Ubuntu 22.04 is supported by Cannoncial is supported [until April 2027](https://ubuntu.com/about/release-cycle).
+
+Table of image tags:
+
+| Operating System | Firecracker (x86_64) | Firecracker (arm64) | QEMU (x86_64) | Default user |
+| ------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Ubuntu 22.04       | `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest`, `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest`         | `ghcr.io/dicervm/dicer-systemd:6.1-aarch64-latest` | `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest` | `ubuntu` |
+| Ubuntu 24.04       | `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest`    |                                                                |                                                              | `ubuntu` |
+| Rocky Linux 9      | `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest`  |                                                                |                                                              | `dicer` |
+| Arch Linux         | `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest` |                                                                |                                                              | `dicer` |
+The most tested and stable images for *x86_64* are based upon the `5.10.x` Kernel. Feel free to use the `6.9.x` Kernels and report any discrepancies you may find.
