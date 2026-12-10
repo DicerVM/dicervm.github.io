@@ -106,7 +106,7 @@ dicer vm add sbox --tag user=alice
 Persistent VMs:
 
 * keep their disk when they stop, and show as `Stopped`
-* are booted again when the daemon starts, if they were running when it stopped
+* are booted again when the daemon starts, if they were running when it stopped, or restored from their snapshot with `suspend_on_shutdown`
 * stay until they are deleted; deleting removes the disk
 
 Start a stopped persistent VM again with:
@@ -123,7 +123,9 @@ or `POST /vm/HOSTNAME/relaunch`.
 * `POST /vm/HOSTNAME/suspend` writes a snapshot of memory and devices to disk and stops the VMM. `POST /vm/HOSTNAME/restore` resumes it. Persistent VMs only.
 * `POST /vm/HOSTNAME/shutdown` asks the guest to shut down, or reboot with `action=reboot`, and kills the VM after `shutdown_timeout` (default `1m`). `force=true` kills it at once.
 
-When the daemon exits, it stops every VM the same way, unless `graceful_shutdown: false` is set.
+`restore` also sets the guest clock to the host's, through the guest agent.
+
+When the daemon exits, it stops every VM the same way, unless `graceful_shutdown: false` is set. With `suspend_on_shutdown: true` (or `dicer up --suspend-on-shutdown`), it suspends running persistent VMs instead and restores them on the next start. See [Suspend VMs on shutdown](/docs/getting-started/daemon#suspend-vms-on-shutdown).
 
 ## Choosing a setup
 

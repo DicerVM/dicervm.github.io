@@ -30,6 +30,7 @@ Options:
 - `--user USER`: run as another user, through `sudo -E`. The user needs passwordless sudo for `dicer`.
 - `--working-directory DIR`: working directory of the service.
 - `--timeout-stop-sec N`: how long systemd waits for the daemon to stop. The daemon stops all VMs at the same time, each with up to the config's `shutdown_timeout` (default 1m), so keep this a little above `shutdown_timeout`.
+- `--suspend-on-shutdown`: suspend VMs to disk when the service stops and restore them when it starts. See below.
 - Arguments after `--` are added to `dicer up`, for example `-- --force` to clean up after an unclean exit on every start.
 
 Without `--install`, the unit is printed to stdout so you can review it or save it yourself:
@@ -43,6 +44,24 @@ For a non-root `--user`, allow it to run `dicer` through sudo without a password
 ```bash
 echo "alex ALL=(ALL) NOPASSWD: /usr/local/bin/dicer" | sudo tee /etc/sudoers.d/alex-dicer
 ```
+
+## Suspend VMs on shutdown
+
+By default, stopping the daemon shuts down every VM, and persistent VMs boot again from their disks on the next start. With `--suspend-on-shutdown`, the daemon instead snapshots each running persistent VM's memory and devices to disk, and the next start restores it. Processes, open shells and files in tmpfs survive a daemon restart, a DicerVM upgrade or a host reboot.
+
+```bash
+sudo dicer service generate --install --suspend-on-shutdown dicer.yaml
+```
+
+This adds `--suspend-on-shutdown` to the unit's `dicer up` command. Setting `suspend_on_shutdown: true` in the config does the same, and a host group can override it with its own `suspend_on_shutdown`.
+
+- Paused VMs are suspended too, and come back paused.
+- Ephemeral VMs are stopped and removed, as without the option.
+- After a restore the daemon sets the guest clock to the host's through the guest agent.
+- The snapshots go to `/var/lib/dicer/snapshots/HOSTNAME/` and hold the VM's whole memory, so the state directory needs room for the RAM of every running VM.
+- VMs are suspended in parallel within the config's `shutdown_timeout` (default 1m). A VM whose snapshot fails is shut down the usual way, and boots from its disk on the next start; so does one whose snapshot cannot be restored.
+- `TimeoutStopSec` must be longer than `shutdown_timeout`, or systemd kills the VMs before their snapshots are written. Raise both with `--timeout-stop-sec` and `shutdown_timeout` when VMs have a lot of RAM or the disk is slow.
+- Network interfaces are re-created on restore, so TCP connections the guest had open to other hosts break.
 
 ## Logs and control
 

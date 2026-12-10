@@ -48,6 +48,7 @@ All fields live under `config:`.
 | `hypervisor` | `firecracker` | Only `firecracker` is accepted. |
 | `graceful_shutdown` | `true` | Ask guests to shut down when the daemon stops or a VM is deleted. `false` stops them at once. |
 | `shutdown_timeout` | `1m` | How long a guest may take to shut down before it is killed. A Go duration (`90s`, `2m`) or a number of seconds. |
+| `suspend_on_shutdown` | `false` | When the daemon stops, suspend running persistent VMs to disk instead of stopping them, and restore them on the next start. `dicer up --suspend-on-shutdown` turns it on. See [Suspend VMs on shutdown](/docs/getting-started/daemon#suspend-vms-on-shutdown). |
 | `ssh_keys` | | SSH public keys added to the default user of every VM. |
 | `github_user` | | GitHub user whose public keys (`https://github.com/USER.keys`) are added to every VM. See [SSH access to VMs](/docs/reference/ssh#from-github). |
 | `insecure_registry` | `false` | Registries to pull images from over HTTPS without certificate checks, or over plain HTTP: `true` for every registry, or a list of `host[:port]`. See [Build a custom image](/docs/tasks/custom-image). |
@@ -71,6 +72,7 @@ All fields live under `config:`.
 | `network` | bridge mode | See below and [Networking](/docs/reference/networking). |
 | `ca` | | CA certificates the VMs trust. See [Custom Certificate Authority](/docs/reference/ca-trust). |
 | `proxy` | | Run the egress proxy for the group. See [Proxy](/docs/proxy/overview). |
+| `suspend_on_shutdown` | top-level `suspend_on_shutdown` | Overrides the top-level setting for this group. |
 
 Accepted for compatibility, with no effect:
 
