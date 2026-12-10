@@ -94,7 +94,7 @@ PIHOLE_SKIP_OS_CHECK=true /bin/bash /tmp/pihole-install.sh --unattended || :
 
 # 8) CLI path + admin password
 PIHOLE_BIN="/usr/local/bin/pihole"; [ -x "$PIHOLE_BIN" ] || PIHOLE_BIN="/usr/bin/pihole"
-"${PIHOLE_BIN}" setpassword  "$(cat "/run/slicer/secrets/pihole-admin-pass")" || :
+"${PIHOLE_BIN}" setpassword  "$(cat "/run/dicer/secrets/pihole-admin-pass")" || :
 "${PIHOLE_BIN}" -g || :
 
 # 9) Ensure service enabled & started
@@ -108,7 +108,7 @@ echo "Test locally: dig +short openfaas.com @127.0.0.1 || true"
 
 ## Admin password
 
-Store a generated admin password as a [secret](/docs/reference/secrets). The script reads it from `/run/slicer/secrets/pihole-admin-pass`:
+Store a generated admin password as a [secret](/docs/reference/secrets). The script reads it from `/run/dicer/secrets/pihole-admin-pass`:
 
 ```bash
 openssl rand -base64 18 | dicer secret create pihole-admin-pass
@@ -137,7 +137,7 @@ dicer vm add pihole \
 The serial log, `/var/log/dicer/pihole-1.txt`, shows the install. The admin interface is on port 80 of the VM, usually `http://192.168.137.2/admin`. Read the password with:
 
 ```bash
-dicer vm exec pihole-1 --uid 0 -- cat /run/slicer/secrets/pihole-admin-pass
+dicer vm exec pihole-1 --uid 0 -- cat /run/dicer/secrets/pihole-admin-pass
 ```
 
 Query it from the host (`nslookup` is in the `dnsutils` package):

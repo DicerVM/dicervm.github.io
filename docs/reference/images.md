@@ -17,7 +17,7 @@ Ubuntu 24.04 is the only distribution. Other images can be built, as long as the
 
 - The default user is `ubuntu` (uid 1000) with passwordless `sudo` and no password. The root account is locked.
 - The network is configured from the kernel's `ip=` argument.
-- At boot, `dicer-agent` sets the hostname and DNS, installs SSH keys and CA certificates, writes secrets to `/run/slicer/secrets`, and runs userdata.
+- At boot, `dicer-agent` sets the hostname and DNS, installs SSH keys and CA certificates, writes secrets to `/run/dicer/secrets`, and runs userdata.
 - The root filesystem is `/dev/vda`.
 
 ## Kernel

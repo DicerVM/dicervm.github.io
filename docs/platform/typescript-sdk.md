@@ -250,7 +250,7 @@ await client.secrets.patch('github-token', { data: newValue });
 await client.secrets.delete('github-token');
 ```
 
-The SDK base64-encodes `data`; pass plain text. Secrets granted to a VM appear under `/run/slicer/secrets/` in the guest.
+The SDK base64-encodes `data`; pass plain text. Secrets granted to a VM appear under `/run/dicer/secrets/` in the guest.
 
 ## Method reference
 

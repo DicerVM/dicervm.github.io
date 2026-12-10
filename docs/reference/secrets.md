@@ -8,9 +8,11 @@ To keep a credential out of the VM altogether and have it added to outgoing requ
 
 1. A secret is created through the CLI or the [API](/docs/reference/api#secrets). The daemon stores its value in `/var/lib/dicer/secrets/` (mode 0600) with its permissions and ownership.
 2. A VM is granted secrets by name when it is created or forked.
-3. At boot, the guest agent fetches the VM's secrets from the host over vsock and writes them to `/run/slicer/secrets/NAME` with the secret's mode, uid and gid. Files in that directory that are not granted secrets are removed.
+3. At boot, the guest agent fetches the VM's secrets from the host over vsock and writes them to `/run/dicer/secrets/NAME` with the secret's mode, uid and gid. Files in that directory that are not granted secrets are removed.
 
 A VM gets no secrets unless they are granted.
+
+SlicerVM writes secrets to `/run/slicer/secrets`. DicerVM uses `/run/dicer/secrets` and does not link the old path, so scripts written for SlicerVM need the new path.
 
 ## Create
 
@@ -44,7 +46,7 @@ dicer vm add vm --secret api-key --secret tls-key
 Inside the VM:
 
 ```bash
-ls -l /run/slicer/secrets/
+ls -l /run/dicer/secrets/
 ```
 
 ## List, update and remove

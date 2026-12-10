@@ -17,7 +17,30 @@ A containerd lease holds each disk's snapshot, so removing an image does not bre
 
 ## Disk size
 
-Every disk has the size of the snapshotter's `base_image_size`, 10GB with `scripts/setup-devmapper.sh`. The host group keys `storage` and `storage_size` are accepted for compatibility but have no effect: `storage` may only be `devmapper` (or `image`, which is treated the same), and there is no per-VM disk size. See [Devmapper](/docs/storage/devmapper).
+A disk starts at the snapshotter's `base_image_size`, 10GB with `scripts/setup-devmapper.sh`. To give a host group's VMs larger disks, set `storage_size` on the group:
+
+```yaml
+config:
+  host_groups:
+    - name: vm
+      storage_size: 25G
+```
+
+`dicer new --storage-size 25G` writes the same. Sizes take `K`, `M`, `G` or `T`, optionally followed by `B` or `iB`; all are powers of 1024, as in containerd's `base_image_size`.
+
+The devmapper snapshotter has no per-disk size, so DicerVM grows the disk itself:
+
+1. Each time a disk is handed to a VM, the daemon grows the thin device to `storage_size` by reloading its device-mapper table. This repeats on every start because containerd activates devices at the base size again after a host reboot.
+2. At boot, the guest agent grows an ext4 root filesystem online to fill the disk, as `resize2fs` does. `df -h /` in the VM then shows the full size. Other filesystems are left alone.
+
+Rules:
+
+- Disks never shrink. A `storage_size` below `base_image_size` makes VM creation fail with `storage_size ... is smaller than the base disk size ...`. Lowering `storage_size` later leaves existing disks as they are.
+- Commits and forks keep the size of the disk they came from, or grow to the group's `storage_size` when that is larger.
+- The API has no per-VM disk size; every VM in a group gets the group's size.
+- A large disk costs nothing until the VM writes to it, but all disks share the thin pool. Size the pool's data file (`DICER_POOL_DATA_SIZE`) for what the VMs will actually write.
+
+`storage` may only be `devmapper` (or `image`, which is treated the same). See [Devmapper](/docs/storage/devmapper).
 
 ## Inspecting images and disks
 

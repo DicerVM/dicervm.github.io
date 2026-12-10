@@ -64,6 +64,7 @@ All fields live under `config:`.
 | `vcpu` (alias `cpus`) | `2` | vCPUs per VM, and the most a VM in the group can be given. |
 | `ram_gb`, `ram_mb`, `ram_bytes` | 4 GiB | RAM per VM, and the most a VM can be given. `ram_bytes` wins over `ram_mb`, which wins over `ram_gb`. |
 | `image` | top-level `image` | Image for this group. |
+| `storage_size` | devmapper `base_image_size` | Root disk size, such as `25G` (units are powers of 1024). Cannot be below `base_image_size`. See [Disk size](/docs/storage/overview#disk-size). |
 | `userdata` | | Script run as root on each VM's first boot. See [Userdata](/docs/tasks/userdata). |
 | `userdata_file` | | File holding the userdata, read each time a VM is created. Overrides `userdata`. |
 | `dns_servers` | `8.8.8.8`, `1.1.1.1` | DNS servers for the VMs. `dicer new --dns IP` (repeatable) sets them. |
@@ -74,7 +75,6 @@ All fields live under `config:`.
 Accepted for compatibility, with no effect:
 
 - `storage`: only `devmapper` (or `image`, treated the same) is accepted. See [Storage](/docs/storage/overview).
-- `storage_size`: every disk has the devmapper `base_image_size`.
 - `gpu_count`: logged as unsupported.
 
 ## network

@@ -14,6 +14,7 @@ Problems and bugs can be reported in the [DicerVM issue tracker](https://github.
 
 - `hypervisor ... is not supported`: only `firecracker` is accepted.
 - `storage ... is not supported`: remove `storage`, or set it to `devmapper`.
+- `storage_size ... is smaller than the base disk size`: set `storage_size` to at least the devmapper `base_image_size`, or remove it. See [Disk size](/docs/storage/overview#disk-size).
 - Errors about the devmapper snapshotter or pulling the image: check `sudo ctr plugins ls | grep devmapper` (the status should be `ok`) and `journalctl -u containerd`. After a host reboot, the loop-backed thin pool needs `dicer-thinpool.service` (`scripts/setup-devmapper.sh --service`). See [Devmapper](/docs/storage/devmapper).
 - Errors about an existing bridge, TAP device or address in use after a crash: start with `sudo dicer up --force`, which removes what the previous run left behind. It refuses when something already answers on the API address.
 - `firecracker` not found: install it in `PATH` or pass `--firecracker PATH`.

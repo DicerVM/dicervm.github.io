@@ -25,10 +25,10 @@ Settings, as environment variables:
 | `DICER_DEVMAPPER_DIR` | `/var/lib/dicer/devmapper` | where the backing files and snapshotter state live |
 | `DICER_POOL_DATA_SIZE` | `100G` | sparse data file size, the total space for all disks |
 | `DICER_POOL_META_SIZE` | `2G` | sparse metadata file size |
-| `DICER_BASE_IMAGE_SIZE` | `10GB` | size of each thin device, and so of each VM disk |
+| `DICER_BASE_IMAGE_SIZE` | `10GB` | size of each new thin device, and so the smallest VM disk |
 | `CONTAINERD_CONFIG` | `/etc/containerd/config.toml` | containerd config file |
 
-For example, for 30GB disks in a 500G pool:
+For example, for 30GB disks in a 500G pool (a host group's `storage_size` can also make disks larger; see [Disk size](/docs/storage/overview#disk-size)):
 
 ```bash
 sudo DICER_POOL_DATA_SIZE=500G DICER_BASE_IMAGE_SIZE=30GB \

@@ -74,7 +74,7 @@ kubectl apply -f https://raw.githubusercontent.com/openfaas/faas-netes/master/na
 kubectl create secret generic \
   -n openfaas \
   openfaas-license \
-  --from-file license=/run/slicer/secrets/openfaas-license
+  --from-file license=/run/dicer/secrets/openfaas-license
 
 helm repo add openfaas https://openfaas.github.io/faas-netes/
 helm repo update
