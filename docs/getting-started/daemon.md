@@ -1,139 +1,83 @@
-<!-- TODO: rewrite for DicerVM -->
+# Running in the background
 
-# How to run DicerVM as a Daemon
+While trying DicerVM out, running `sudo dicer up` in a terminal, or inside `tmux` or `screen`, is enough. A systemd service starts the daemon at boot, restarts it when it fails, and sends its logs to the journal.
 
-The term "daemon" is a well established phrase from UNIX meaning a process that runs in the background. Daemons are usually managed by an init system which can monitor and restart them.
+## Install a systemd service
 
-Do you need to run DicerVM as a systemd service right off the bat? It depends.
-
-> You may not need a systemd service if you're still in the development and testing phase.
-> It's easier and more convenient to start running DicerVM in a `tmux`. You can attach and detach as you like, and it'll stay running in the background. A permanent service comes in useful when you need to run DicerVM on boot-up and to ensure it gets restarted if it crashes for any reason. Learn how [Alex uses tmux to run processes in the background](https://www.youtube.com/watch?v=kOWlpUiYNlg).
-
-Not only can we monitor DicerVM's logs via `journalctl`, but we can manage it with standard `systemctl` commands.
-
-You can run one or many DicerVM daemons in this way, just make sure the host group CIDRs do not overlap, and that the API binds to a different UNIX socket or a different TCP port.
-
-## Install DicerVM as a systemd service
-
-Let's say you wanted to create a service for a hostgroup named "vm":
+Create a config, then generate and install the unit from the same directory:
 
 ```bash
-mkdir -p ~/vm/
-cd ~/vm/
-dicer new vm > ./dicer.yaml
+mkdir -p ~/vm
+cd ~/vm
+dicer new vm > dicer.yaml
+
+sudo dicer service generate --install dicer.yaml
 ```
 
-To listen on a UNIX port instead, use `dicer new vm --api-auth=false --api-bind ./dicer.sock > ./dicer.yaml`.
+`--install` writes `/etc/systemd/system/dicer.service`, reloads systemd, and enables and starts the service. An existing unit is only replaced with `--force`.
 
-Install and start the service:
+The unit:
+
+- runs `dicer up` with the absolute paths of the binary and the config,
+- runs as root, with the current directory as its working directory,
+- starts after `network-online.target` and `containerd.service`, and after and requiring `dicer-thinpool.service` when that unit exists (installed by `scripts/setup-devmapper.sh --service`),
+- restarts on failure,
+- uses `KillMode=mixed` and `TimeoutStopSec=120`, so the daemon can shut its VMs down before systemd kills what is left.
+
+Options:
+
+- `--name NAME`: unit name (default `dicer`).
+- `--user USER`: run as another user, through `sudo -E`. The user needs passwordless sudo for `dicer`.
+- `--working-directory DIR`: working directory of the service.
+- `--timeout-stop-sec N`: how long systemd waits for the daemon to stop. The daemon stops all VMs at the same time, each with up to the config's `shutdown_timeout` (default 1m), so keep this a little above `shutdown_timeout`.
+- Arguments after `--` are added to `dicer up`, for example `-- --force` to clean up after an unclean exit on every start.
+
+Without `--install`, the unit is printed to stdout so you can review it or save it yourself:
 
 ```bash
-sudo dicer service generate --install \
-  --name dicer \
-  ./dicer.yaml
+dicer service generate dicer.yaml
 ```
 
-The `--install` flag creates `/etc/systemd/system/dicer.service`, enables it, and starts it. It will not overwrite an existing unit unless you pass `--force`.
-
-By default, the generated unit runs DicerVM as `root` and uses the current directory as its working directory unless you pass `--working-directory`.
-
-The license file defaults to the invoking user's `~/.dicer/LICENSE`. If you pass `--user`, DicerVM resolves that user's license instead. Pass `--license-file` to use a specific path.
-
-If you need the service process to run as another user, pass `--user`:
+For a non-root `--user`, allow it to run `dicer` through sudo without a password:
 
 ```bash
-sudo dicer service generate --install \
-  --name dicer \
-  --user alex \
-  ./dicer.yaml
+echo "alex ALL=(ALL) NOPASSWD: /usr/local/bin/dicer" | sudo tee /etc/sudoers.d/alex-dicer
 ```
 
-When using a non-root service user, the generated unit runs DicerVM through `sudo`, so make sure the user has passwordless sudo permission to run DicerVM.
-
-Run `visudo`, then add this line to the end of the file, replacing `alex` with your username:
-
-```
-alex ALL=(ALL) NOPASSWD: ALL
-```
-
-Or you could be more specific and only allow `dicer` to elevate to sudo for your user:
+## Logs and control
 
 ```bash
-export USER=alex
-
-echo "$USER ALL=(ALL) NOPASSWD: /usr/local/bin/dicer" | sudo tee /etc/sudoers.d/$USER-dicer
+sudo journalctl -u dicer -f
+sudo journalctl -u dicer --since today
+sudo systemctl stop dicer
+sudo systemctl disable dicer
 ```
 
-Assuming you went for the UNIX socket option, you could run i.e.
+`--log-level` (or `DICER_LOG`, then `RUST_LOG`) sets the log filter, for example `-- --log-level debug` when generating the unit. See [Logs and monitoring](/docs/tasks/monitoring).
+
+## Serving the API on a Unix socket
 
 ```bash
-sudo dicer --url ~/vm/dicer.sock vm list
-HOSTNAME                  IP              RAM          CPUS     STATUS     CREATED              TAGS                
---------                  --              ---          ----     ------     -------              -----               
-vm-1                      192.168.137.2   4GiB         2        Running    2026-02-27 16:30:53      
+dicer new vm --socket /run/dicer.sock > dicer.yaml
 ```
 
-For the TCP option (with the default port of 8080), you'd run:
+Authentication is off by default for a Unix socket; access is controlled by the socket file's permissions. Point the client at it:
 
 ```bash
-dicer vm list
-HOSTNAME                  IP              RAM          CPUS     STATUS     CREATED              TAGS                
---------                  --              ---          ----     ------     -------              -----               
-vm-1                      192.168.137.2   4GiB         2        Running    2026-02-27 16:30:53      
+sudo dicer --url /run/dicer.sock vm list
 ```
 
-To view the logs for the service run:
+## More than one daemon
+
+Several daemons can run on one host, each with its own service. Each needs:
+
+- host groups whose names, bridges and subnets do not overlap with the other daemons',
+- its own API port or socket,
+- its own state, run and log directories, since the defaults (`/var/lib/dicer`, `/run/dicer`, `/var/log/dicer`) would be shared.
 
 ```bash
-# Page through all logs
-sudo journalctl -f --output=cat -u dicer
-
-# Page through all logs
-sudo journalctl --output=cat -u dicer
-
-# View all logs since today/yesterday
-sudo journalctl --output=cat --since today -u dicer
-sudo journalctl --output=cat --since yesterday -u dicer
+sudo dicer service generate --install --name dicer2 dicer2.yaml -- \
+  --state-dir /var/lib/dicer2 --run-dir /run/dicer2 --log-dir /var/log/dicer2
 ```
 
-To stop the service run `sudo systemctl stop dicer`, and to prevent it loading on start-up run: `sudo systemctl disable dicer`.
-
-You can create multiple DicerVM services to run different sets of VMs or configurations on the same host.
-
-## Preserve VM state across host reboots
-
-If you use the Firecracker hypervisor, you can add `--suspend-on-shutdown` to `dicer service generate` so that DicerVM suspends running VMs to disk when the daemon is stopped. On the next daemon start, DicerVM automatically restores the VMs that were suspended by the shutdown path.
-
-This is useful for planned host maintenance, such as upgrading the host kernel and rebooting without losing in-memory VM state, long-running shell sessions, or background processes inside the VM.
-
-To enable it, pass `--suspend-on-shutdown` when installing the service:
-
-```bash
-sudo dicer service generate --install \
-  --name dicer \
-  --suspend-on-shutdown \
-  ./dicer.yaml
-```
-
-The generated unit defaults `TimeoutStopSec` to `120` seconds. Increase it with `--timeout-stop-sec` if your VMs need more time to suspend.
-
-If suspend fails, DicerVM falls back to its normal graceful or forceful shutdown behavior.
-
-## Generate a systemd unit
-
-You can also generate the systemd unit without installing it. This is useful if you want to pipe it into another command, save it to a file, or inspect it before installing:
-
-```bash
-dicer service generate \
-  --name dicer \
-  ./dicer.yaml
-```
-
-To generate a unit for a non-root service user:
-
-```bash
-dicer service generate \
-  --name dicer \
-  --user alex \
-  ./dicer.yaml
-```
+The token of the second daemon is then in `/var/lib/dicer2/auth/token`.

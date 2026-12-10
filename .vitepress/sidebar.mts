@@ -26,10 +26,6 @@ export const sidebar: DefaultTheme.SidebarItem[] = [
         "link": "/docs/getting-started/agent-sandbox"
       },
       {
-        "text": "Automated workspaces",
-        "link": "/docs/getting-started/workspaces"
-      },
-      {
         "text": "Running in the background",
         "link": "/docs/getting-started/daemon"
       }

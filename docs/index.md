@@ -1,79 +1,35 @@
-<!-- TODO: rewrite for DicerVM -->
-
 # Introduction to DicerVM
 
-DicerVM gives you **real Linux, in milliseconds**.
+DicerVM runs Firecracker microVMs on Linux. Each VM has its own kernel, systemd and root filesystem, and boots from an OCI image stored in containerd's devmapper snapshotter.
 
-Full VMs with systemd and a real kernel, on your Mac, your servers, or your cloud.
-DicerVM is built for teams that need isolation and control without moving code and data to third-party infrastructure.
+DicerVM is open source under the MPL-2.0 license. Its HTTP API follows the SlicerVM API, so the SlicerVM Go and TypeScript SDKs work as clients.
 
-By installing and starting DicerVM, you agree to the End User License Agreement (EULA).
+## Components
 
-## Where DicerVM fits
+- `dicer`: one binary that is both the daemon (`dicer up`) and the command-line client for its REST API.
+- `dicer-agent`: the guest agent in each VM. The daemon talks to it over vsock for command execution, file copies, shells, port forwarding, secrets and shutdowns, so none of these need SSH or a network route to the VM.
+- The egress proxy: run by the daemon for host groups that ask for it. It filters VM traffic by host and injects credentials, so secrets stay on the host. See [Proxy](/docs/proxy/overview).
 
-DicerVM is useful for both one-off/ephemeral workloads and long-running Linux services.
+## How it is organised
 
-DicerVM's microVMs are called VMs in the YAML, the API, and the codebase. We talk about them in two different ways:
+The daemon reads a YAML config, `dicer.yaml` by default. The config defines one or more **host groups**. A host group is a template for VMs: vCPUs, RAM, network range and image. Host groups are defined in the config only; the API cannot create them.
 
-* **Sandboxes** - API-driven, disposable environments for short-lived execution and automation. These VMs are launched into a host group which has a `count: 0` on start-up.
-* **Services** - persistent VMs where you need stable hosts for hosting, long-term testing, etc. These VMs are launched from a host group which has a `count: 1` or higher.
+VMs are used in two ways, through the same CLI, API and SDKs:
 
-Both are managed through the same CLI/API/SDK surfaces.
+- **Sandboxes**: short-lived VMs created on demand through the API or CLI. Their host group has `count: 0`, so no VMs start with the daemon.
+- **Services**: long-running VMs. With `count: 1` or higher, the daemon starts that many VMs in the group every time it starts.
 
-In both modes you get a full Linux system where often containers are not enough: package managers, services that need to run as root, bespoke networking configurations, and predictable startup/tear-down times.
+## Requirements
 
-Example of DicerVM used for a Service: [A remote (persistent) BuildKit daemon](/docs/examples/buildkit) or [HA K3s cluster](/docs/examples/ha-k3s)
+- Linux with KVM (`/dev/kvm`), on bare metal or with nested virtualisation.
+- Firecracker v1.10 or newer.
+- containerd 2.x with a devmapper thin pool.
+- Root, to run the daemon.
 
-Example of a DicerVM used as a Sandbox: [Ephemeral tasks](/docs/platform/ephemeral-tasks) or [Video conversion with the Go SDK](/docs/platform/video-conversion)
-
-If you are building a product or internal system on top of DicerVM - embedding sandboxes in a SaaS, running batch workloads via API, or integrating with the Go SDK - see the [DicerVM Platform](/docs/platform/overview) docs.
-
-## Our own use-cases
-
-DicerVM was developed internally at OpenFaaS Ltd and has been used across product, platform, and support work since 2022.
-
-* Booting Kubernetes clusters for Helm chart and platform validation in minutes.
-* Reproducing customer issues quickly in disposable lab environments.
-* Running the code review bot in isolated microVMs for safer, repeatable review flows.
-* Running chaos and failure-mode testing with network and execution control.
-* Building AI/LLM workflows in isolated Linux environments.
-* Reducing R&D cost and latency by replacing slower cloud VMs with local mini PCs, NUCs, and bare-metal hosts.
-* Replacing Docker Desktop/Lima/UTM on macOS with a local-first Linux workflow.
-* Creating quick demo environments for customer trials to reduce friction during B2B evaluations.
-
-## Conceptual architecture
-
-DicerVM for Linux
-
-* On Linux, KVM is used with [Firecracker](https://firecracker-microvm.github.io/) by default. [QEMU](https://www.qemu.org/) is an option when you need PCI passthrough for devices like NICs or GPUs.
-* You can start DicerVM with a fixed host-group count or zero hosts and create VMs on demand through the API.
-
-DicerVM for Mac:
-
-* On macOS, DicerVM for Mac uses [Apple’s Virtualization Framework](https://developer.apple.com/documentation/virtualization).
-* Mac guests can use VirtioFS folder sharing for local paths.
-* Mac guests support Rosetta for x86_64 Linux binaries.
-* Networking uses [VZNATNetworkDeviceAttachment](https://developer.apple.com/documentation/virtualization/vznatnetworkdeviceattachment) for Internet access
-
-* DicerVM runs as a daemon and exposes API, CLI, and SDK management for microVM host groups.
-* You define host groups and VM specs in YAML before launching VMs. These cannot be created via API at this point in time. Host groups need to have [non-overlapping networking](/docs/reference/networking) CIDRs defined.
-* The guest agent `dicer-agent` enables deep integration without having to use networking for: file copies, command execution, secret syncing, shutdowns, and direct shell access to the VM.
-
-## Where you can run it
-
-DicerVM runs on Linux, including x86_64 and arm64 systems, and on Apple Silicon via DicerVM for Mac.
-
-If you need local Linux on macOS, check out DicerVM for Mac.
-
-If you need production-hosted Linux microVMs, DicerVM works well on bare-metal and in nested virtualisation on cloud providers.
-
-You can also run it on WSL2 for local experimentation, labs, and home office use.
+Firecracker is the only hypervisor and devmapper is the only storage backend. There is no macOS version.
 
 ## Next steps
 
-- [Install DicerVM on Linux](/docs/getting-started/install)
-- Install DicerVM for Mac
-- [Try the walkthrough](/docs/getting-started/walkthrough)
-- [DicerVM Platform](/docs/platform/overview) - build on DicerVM with the REST API and Go SDK
-- GPU workloads with DicerVM
-- Get in touch for commercial questions
+- [Install DicerVM](/docs/getting-started/install)
+- [Walkthrough](/docs/getting-started/walkthrough): start the daemon and launch a VM
+- [Platform](/docs/platform/overview): build on the REST API and SDKs

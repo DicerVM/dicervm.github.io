@@ -1,162 +1,132 @@
-<!-- TODO: rewrite for DicerVM -->
-
 # Sandbox your agent in a microVM
 
-Run your coding agent inside its own microVM, rather than on your machine. The agent can install packages, run any command, and use its most permissive mode, without being able to touch your SSH keys, cloud credentials, browser sessions, or anything else on your machine.
+`dicer claude`, `dicer codex` and the other agent commands run a coding agent inside a VM of its own. The agent can install packages and run in its most permissive mode without access to your SSH keys, cloud credentials or other files on your machine. When it is done, you pull its commits back and push them yourself.
 
-When it's done, you pull its commits back and push them yourself, under your own identity.
+To keep the agent on your machine and have it launch VMs for its work, see [Give your agent its own computer](/docs/getting-started/agent-computer).
 
-You can also keep the agent on your machine and have it launch VMs for its work, see [Give your agent its own computer](/docs/getting-started/agent-computer).
+## Commands
 
-## Before you start
+| Command | Agent | Credentials through the proxy |
+|---------|-------|-------------------------------|
+| `dicer claude` | [Claude Code](https://code.claude.com/docs/en/overview) | yes |
+| `dicer codex` | [Codex](https://github.com/openai/codex) | yes |
+| `dicer opencode` | [OpenCode](https://opencode.ai/) | yes |
+| `dicer copilot` | [GitHub Copilot CLI](https://github.com/github/copilot-cli) | yes |
+| `dicer amp` | [Amp](https://ampcode.com/) | no |
+| `dicer pi` | Pi | no |
+| `dicer workspace` (`ws`) | none, a plain shell | no |
 
-You'll need DicerVM running. New VMs can be launched into any of its host groups. Follow the [walkthrough](/docs/getting-started/walkthrough) up to step 2 if you haven't done so yet. You'll also need the agent installed and logged in on your machine, because DicerVM copies its credentials into the VM.
+All of them take the same flags. Agents start in their permissive modes (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `copilot --allow-all-tools`, `amp --dangerously-allow-all`), since the VM is the sandbox.
 
-## Pick your agent
+## Host group setup
 
-There's one command per agent, and they all take the same flags:
+The agent's login stays on the host. The daemon's egress proxy holds it and adds it to the agent's API requests, so the VM only gets placeholder credentials. This needs a host group with a proxy, preferably in isolated mode with all other egress dropped:
 
-| Command | Agent |
-|---------|-------|
-| `dicer claude` | [Claude Code](https://code.claude.com/docs/en/overview) |
-| `dicer codex` | [Codex](https://github.com/openai/codex) |
-| `dicer opencode` | [OpenCode](https://opencode.ai/) |
-| `dicer amp` | [Amp](https://ampcode.com/) |
-| `dicer copilot` | [GitHub Copilot CLI](https://github.com/github/copilot-cli) |
-| `dicer pi` | Pi |
-| `dicer workspace` | No agent, just a shell, for any other tool |
+```bash
+dicer new agents --count 0 --net isolated --drop 0.0.0.0/0 --proxy > dicer.yaml
+sudo dicer up
+```
 
-There are two ways to start: with just the agent, or with the agent and your repository.
+The host group in the generated config:
+
+```yaml
+  - name: agents
+    count: 0
+    vcpu: 2
+    ram_gb: 4
+    network:
+      mode: isolated
+      tap_prefix: agents
+      drop:
+      - 0.0.0.0/0
+    ca:
+      generate: true
+    proxy: {}
+```
+
+`proxy: {}` uses the defaults: the proxy listens on 192.168.222.1, ports 3128 and 3129, and the VMs are allowed to reach those ports despite the `drop` rule. See [Proxy](/docs/proxy/overview) for the proxy's settings.
+
+Amp, Pi and `dicer workspace` get no credentials; log in inside the VM. `--copy-credentials` copies the agent's credential files from your home into the VM instead of using the proxy. Anything in the VM can then read them.
 
 ## Just the agent
-
-Run the agent's command on its own:
 
 ```bash
 dicer opencode
 ```
 
 ```
-- [ok] Prepare cached opencode binary (v1.19.0, cache hit, 177.14 MiB) (210ms)
-- [ok] Discover host groups (0s)
-- [ok] Create VM in vm (870ms)
-- [ok] Wait for VM to become ready: vm-4 (1s)
-- [ok] Sync git config to vm-4 (10ms)
-- [ok] Copy auth to vm-4 (0s)
-- [ok] Copy config to vm-4 (0s)
-- [ok] Copy plugins to vm-4 (0s)
-- [ok] Copy cached opencode to vm-4 (1.01s)
-- [ok] Prepare bootstrap script in vm-4 (10ms)
-Provisioned VM: vm-4 (no workspace copied)
-Push a worktree: dicer wt push vm-4 .
-Attach:          dicer opencode vm-4
-To delete:       dicer vm delete vm-4
+Provisioned VM: agents-1 (no workspace copied)
+Push a worktree: dicer wt push agents-1 .
+Attach:          dicer opencode agents-1
+To delete:       dicer vm delete agents-1
 ```
 
-You get a fresh VM with the agent installed and logged in, and nothing else copied from your machine. On DicerVM for Mac, sandboxes go into the `sbox` host group. Attach to it whenever you're ready:
+This creates a VM, installs the agent and stops. Nothing from the current directory is copied. Attach when ready:
 
 ```bash
-dicer opencode vm-4
+dicer opencode agents-1
 ```
 
-This is the quickest way to give an agent a machine to itself. Use it for research, trying out tools, scripting, or anything that isn't tied to a repository on your machine. Add `--name` to give the VM a name you'll remember.
+`--name` gives the VM a name to use instead of the hostname. `--hostgroup` picks the host group when the daemon has more than one.
+
+On the first launch of an agent with proxy credentials, the agent's own login runs on the host, with its configuration in `~/.config/dicer/logins/AGENT`. `--login` logs in again, `--credentials FILE` hands an existing credentials file to the proxy, and `--adopt-host-credentials` hands over the agent's own login on the host (which logs that agent out once the proxy refreshes the token).
 
 ## With your repository
 
-From a git repository, add `--worktree .`:
+From a git repository, add `--worktree`:
 
 ```bash
 cd ~/src/arkade
 dicer opencode --worktree . --name arkade-sbx
 ```
 
-```
-- [ok] Prepare cached opencode binary (v1.19.0, cache miss, 177.14 MiB) (1.57s)
-- [ok] Discover host groups (0s)
-- [ok] Create VM in vm (1.18s)
-- [ok] Wait for VM to become ready: vm-3 (1s)
-- [ok] Sync git config to vm-3 (20ms)
-- [ok] Copy auth to vm-3 (10ms)
-- [ok] Copy config to vm-3 (0s)
-- [ok] Copy plugins to vm-3 (0s)
-- [ok] Push worktree to vm-3 (490ms)
-- [ok] Copy cached opencode to vm-3 (1.01s)
-- [ok] Prepare bootstrap script in vm-3 (10ms)
-```
+The repository is pushed into the VM with a self-contained `.git`, as `dicer wt push` does, at the same path relative to the guest user's home (`~/src/arkade` becomes `/home/ubuntu/src/arkade`). Your git `user.name`, `user.email` and harmless preferences are copied; credential helpers, URL rewrites and signing settings are not. The agent can commit as it works.
 
-Around six seconds later, you're in the agent's session, running inside the VM in the same path as on your machine:
-
-<div class="terminal" v-pre>
-<div class="terminal-bar"><span></span><span></span><span></span><em>dicer opencode --worktree . --name arkade-sbx</em></div>
-
-<pre>
-                                  <span class="prompt">opencode</span>
-
-  ┃  Ask anything… "What is the tech stack of this project?"
-  ┃
-  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                                              tab agents  ctrl+p commands
-  <span class="muted">~/src/arkade:master</span></pre>
-</div>
-
-`--worktree` copies the repository in with a working, self-contained `.git`, so the agent can commit as it goes. Your git name and email are copied in too, but never your git credentials.
-
-### Give it a task
-
-We asked the agent to make a small change and commit it:
-
-<div class="agent-prompt">
-
-Add the line "Built in a DicerVM sandbox." under the title in README.md, then commit it with the message "Note the DicerVM sandbox build".
-
-</div>
-
-The commit is made inside the VM. Your own checkout hasn't changed yet.
-
-### Bring the commits back
-
-From your checkout, pull the sandbox's commits back. Your branch is fast-forwarded to match:
+To bring the commits back, run from your checkout:
 
 ```bash
 dicer wt pull arkade-sbx .
 git log --oneline -2
 ```
 
-```
-ce3da61 Note the DicerVM sandbox build
-8b8a849 Install Codex with its companion package
-```
+Your branch is fast-forwarded to the VM's. Review the changes and push them from your machine. See [Worktrees](/docs/tasks/worktrees).
 
-Review the changes, then push them from your machine as you normally would:
+## Without a git repository
 
-```bash
-git show --stat HEAD
-git push
-```
+Pass a directory without `--worktree` to copy it in, for example `dicer claude ./my-project`, or `dicer workspace ./my-project` for a shell. Patterns in `.dicerignore` at the directory's root (gitignore syntax without `!`) are left out. Copy results back with `dicer cp -r`.
 
-## Come back later
+## Sessions
 
-Sandboxes are persistent by default. Reattach to the agent's session by name, or open a shell alongside it:
+`--tmux` picks how the session runs:
+
+- `none` (default): the agent runs on a terminal in the guest. Quitting the agent, or `Ctrl+]`, ends the session.
+- `remote`: the agent runs in tmux inside the VM, so it keeps running when you detach. Running the command again reattaches.
+- `local`: tmux on the host, with the agent in one pane and a shell in the VM in the other.
+
+## Coming back later
+
+Sandboxes are persistent. Reattach by name, or open a shell alongside the agent:
 
 ```bash
 dicer opencode arkade-sbx
 dicer shell arkade-sbx
 ```
 
-Delete the sandbox once you've pulled what you need:
+Delete the sandbox when you have what you need. `dicer vm delete` leaves the VM's proxy client in place; remove it too:
 
 ```bash
 dicer vm delete arkade-sbx
+dicer proxy client delete agents-1
 ```
 
-Pass `--rm` when you launch a sandbox to make it throwaway, so it's deleted when it stops.
+The proxy client is named after the VM's hostname. With `--rm` at launch, the VM is non-persistent and is deleted, with its proxy client, when the session ends.
 
-## Without a git repository
+## Network access
 
-To copy a plain directory in instead, pass its path without `--worktree`, i.e. `dicer claude ./my-project`. For a VM with no agent, use `dicer workspace ./my-project`. Files matching a `.dicerignore` at its root are left out. Copy results back out with `dicer cp -r`.
+The VM's proxy client allows the agent's API host, DNS over HTTPS to `cloudflare-dns.com`, and for 30 minutes the download hosts the install step needs. Nothing else is allowed. Add rules for package registries and the like:
 
-## Next steps
+```bash
+dicer proxy allow agents-1 --host registry.npmjs.org
+```
 
-* [Sandboxing coding agents](/docs/examples/coding-agents) covers authentication, installing other agents, and running agents headless.
-* [Worktrees](/docs/tasks/worktrees) covers `dicer wt push` and `pull` in more depth.
-* [DicerVM Proxy](/docs/proxy/overview) limits which sites the agent can reach, and [injects API keys](/docs/proxy/secret-injection) on the way out so they never enter the VM.
+See [Proxy](/docs/proxy/overview).
