@@ -1,120 +1,39 @@
-<!-- TODO: rewrite for DicerVM -->
+# Storage
 
-# Storage for DicerVM
+DicerVM keeps VM disks in containerd's [devmapper snapshotter](https://github.com/containerd/containerd/blob/main/docs/snapshotters/devmapper.md). It is the only storage backend.
 
-In the [walkthrough](/docs/getting-started/walkthrough), we show how to use disk images for storage.
+## How VM disks are made
 
-Disk images were not the first choice for DicerVM, initially, only snapshotting filesystems were supported. With a snapshot, the initial filesystem is "unpacked" once - taking anywhere between 30 and 90 seconds, then can be cloned instantly.
+1. When a host group is prepared at start-up, the daemon pulls its image into containerd (namespace `dicer`) and unpacks it into the devmapper snapshotter. This happens once per image.
+2. Each VM's root disk is a writable thin snapshot of the unpacked image, attached to Firecracker as `/dev/vda`. Creating it is a copy-on-write operation that takes milliseconds, whatever the disk size.
+3. The disk only uses pool space for blocks the VM writes.
 
-* Disk Images - a file per VM, copied from a base disk that DicerVM prepares once per image
-* Snapshotting / Copy On Write (CoW) - dynamic filesystems that only store changes and allow for instant cloning
+A containerd lease holds each disk's snapshot, so removing an image does not break VMs built on it.
 
-## Disk images
+- A persistent VM keeps its disk across daemon restarts and shutdowns.
+- A non-persistent VM's disk is removed when the VM stops.
+- `dicer vm delete` removes the VM and its disk.
+- `dicer vm commit` saves a stopped persistent VM's disk as a commit, and `dicer vm fork` starts new VMs from it.
 
-Disk images are similar to loopback filesystems which you may have created in the past via `fallocate` and `mkfs.ext4`.
+## Disk size
 
-The first VM launched from an image builds a base disk, which is kept in `.dicer/image-base` in the directory you started DicerVM from. Every VM after that gets its own copy of the base disk. `dicer image wipe` removes the base disks along with the images.
+Every disk has the size of the snapshotter's `base_image_size`, 10GB with `scripts/setup-devmapper.sh`. The host group keys `storage` and `storage_size` are accepted for compatibility but have no effect: `storage` may only be `devmapper` (or `image`, which is treated the same), and there is no per-VM disk size. See [Devmapper](/docs/storage/devmapper).
 
-Pros:
+## Inspecting images and disks
 
-* Convenient, with a custom disk size
-* Easy to manage and migrate between systems
-* No extra disk, partition, or setup
-
-Cons:
-
-* On ext4, each VM's disk is a full copy of the base disk. This adds a few hundred milliseconds to each launch, and more when many VMs launch at once
-* No deduplication on ext4, as is possible with snapshots/Copy On Write (CoW) systems
-
-### Use XFS for faster launches
-
-If the directory you run DicerVM from is on XFS, each copy is a reflink: the new disk shares its blocks with the base disk until the VM writes to them. Copying takes a few milliseconds whatever the size of the disk, and VMs only use extra space for what they change.
-
-On a test host, with the default image, moving from ext4 to XFS took each VM's disk preparation from about 430ms to under 15ms, and the time from launch to ready from about 870ms to about 490ms. Ten VMs launched at once were all ready within about 0.7s.
-
-Reflinks need XFS to have been created with them enabled, which is the default for `mkfs.xfs` on current distributions. Check with the mount point of the filesystem you run DicerVM from:
+These commands talk to containerd directly and need root. They work without a running daemon.
 
 ```bash
-xfs_info /mnt/dicer | grep -o "reflink=[01]"
+sudo dicer image list          # images, their size, and the disks and commits built on them
+sudo dicer image remove REF    # remove an image nothing is built on (--force for the rest)
+sudo dicer image wipe          # remove every image nothing is built on (--dry-run first)
+sudo dicer disk list           # VM disks: VM state, snapshot key, size, space used, device
 ```
 
-`reflink=1` means copies will be instant.
-
-If you don't have a spare disk or partition, an XFS filesystem in a file works too:
+## Exporting a disk
 
 ```bash
-sudo truncate -s 100G /var/lib/dicer-xfs.img
-sudo mkfs.xfs /var/lib/dicer-xfs.img
-sudo mkdir -p /mnt/dicer
-sudo mount -o loop /var/lib/dicer-xfs.img /mnt/dicer
+sudo dicer disk export vm-1 --output vm-1.img
 ```
 
-Then run DicerVM from a directory under `/mnt/dicer`. Add the mount to `/etc/fstab` if you want it to survive a reboot.
-
-### Resizing disk images
-
-If you need more storage space in a VM using image storage mode, resize the disk after shutting down the VM:
-
-1. **Shutdown the VM**:
-   ```bash
-   dicer vm shutdown vm-hostname
-   ```
-
-   Then close DicerVM with Control + C, so you can boot the VM again on next start up.
-
-2. **Check the filesystem** on the disk image:
-   ```bash
-   sudo e2fsck -fy ./vm-hostname.img
-   ```
-
-3. **Resize the filesystem** to a given size i.e. 30G:
-   ```bash
-   sudo resize2fs ./vm-hostname.img 30G
-   ```
-
-4. **Start the VM again**:
-   ```bash
-   dicer up ./config.yaml
-   ```
-
-**Note**: The VM must be using image storage mode (set with `storage: image` in your config). This assumes you've already increased the physical disk image size beforehand.
-
-**Warning**: Always run `e2fsck` before resizing and ensure the VM is completely shut down to avoid data corruption.
-
-## ZFS
-
-[ZFS](https://en.wikipedia.org/wiki/ZFS) is an advanced filesystem that supports CoW snapshots.
-
-Pros:
-
-* Built-in support for snapshots and deduplication
-* Instant clone of base snapshot - ideal for launching many VMs
-* Easier to troubleshoot and understand than devmapper
-
-Cons:
-
-* More complex to set up and manage than disk images
-* Requires an additional disk or partition
-* Additional setup required
-* No custom sizing - must match the base snapshot
-
-Setup ZFS storage for DicerVM
-
-## Devmapper
-
-[Devmapper](https://en.wikipedia.org/wiki/Device_mapper) is available for DicerVM, but not set up by default and requires additional setup.
-
-Generally, we'd recommend using ZFS instead of devmapper unless you have a specific need for it.
-
-Pros:
-
-* Reasonably well known from the Docker space
-* Instant clone of base snapshot
-
-Cons:
-
-* Requires an additional disk or partition
-* No custom size for VMs - the size of any VM must match the base snapshot
-* Difficult to debug and troubleshoot - it's easier to recreate the whole storage pool
-
-[Setup devmapper storage for DicerVM](/docs/storage/devmapper)
+copies a stopped VM's root disk to a raw image file. All-zero blocks are left as holes, so the file is sparse. The export is refused for a running VM, or when the daemon cannot be asked, unless `--force` is given; a running VM's disk may then be copied in an inconsistent state.

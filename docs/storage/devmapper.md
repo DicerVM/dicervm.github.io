@@ -1,69 +1,75 @@
-<!-- TODO: rewrite for DicerVM -->
+# Devmapper
 
-# Devmapper storage for DicerVM
+The devmapper snapshotter stores VM disks as thin devices in a device-mapper thin pool. DicerVM needs the pool and the containerd config that points at it.
 
-[Devmapper](https://en.wikipedia.org/wiki/Device_mapper) is one of the options for storage with DicerVM.
+## Loop-backed pool
 
-We generally recommend using disk images for long-running VMs, or ZFS for launching many short-lived VMs.
-
-That said, you can install Devmapper as an alternative, with a backing drive set up for it, just like we do for ZFS.
-
-## Installation
-
-To setup Devmapper you can run the installation script again, but this time, with additional flags.
-
-First, install a drive, or make a partition available for Devmapper to use.
-
-Run `lsblk` to identify your drives.
+`scripts/setup-devmapper.sh` in the DicerVM repository creates a thin pool backed by two sparse files, which suits development and single hosts:
 
 ```bash
-$ lsblk
-NAME                             MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS
-nvme1n1                          259:0    0 931.5G  0 disk 
-├─nvme1n1p1                      259:1    0     1G  0 part /boot/efi
-├─nvme1n1p2                      259:2    0     2G  0 part /boot
-└─nvme1n1p3                      259:3    0 928.5G  0 part 
-  └─ubuntu--vg-ubuntu--lv        253:0    0   500G  0 lvm  /
-nvme0n1                          259:4    0   1.8T  0 disk 
+sudo scripts/setup-devmapper.sh --install --restart --service
 ```
 
-In this instance, you can see that my 2TB NVMe SSD is called nvme0n1 and is currently not allocated.
+- Without flags it creates the pool and prints the containerd config for it.
+- `--install` adds the config to `/etc/containerd/config.toml`. A file that already configures the devmapper snapshotter is left alone.
+- `--restart` restarts containerd.
+- `--service` installs `dicer-thinpool.service`. Loop devices and device-mapper tables do not survive a reboot; the service recreates them from the backing files before containerd starts. The units from `dicer service generate` require it when it exists.
 
-Run the installation script again and set the `--devmapper` flag:
+Running the script again is safe: existing files, loop devices, the pool and the containerd config are reused.
 
-```sh
-curl -sLS https://get.slicervm.com | sudo bash -s -- \
-  --devmapper /dev/nvme0n1 \
-  --overwrite # Destroy any existing content on the disk
+Settings, as environment variables:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `DICER_POOL_NAME` | `dicer-thinpool` | thin pool name |
+| `DICER_DEVMAPPER_DIR` | `/var/lib/dicer/devmapper` | where the backing files and snapshotter state live |
+| `DICER_POOL_DATA_SIZE` | `100G` | sparse data file size, the total space for all disks |
+| `DICER_POOL_META_SIZE` | `2G` | sparse metadata file size |
+| `DICER_BASE_IMAGE_SIZE` | `10GB` | size of each thin device, and so of each VM disk |
+| `CONTAINERD_CONFIG` | `/etc/containerd/config.toml` | containerd config file |
+
+For example, for 30GB disks in a 500G pool:
+
+```bash
+sudo DICER_POOL_DATA_SIZE=500G DICER_BASE_IMAGE_SIZE=30GB \
+  scripts/setup-devmapper.sh --install --restart --service
 ```
 
-Be very careful that you specify the correct drive or partition. This operation cannot be reversed and will destroy any existing contents.
+The sizes only take effect when the files and the containerd config are first written; the script reuses existing ones.
 
-The default size for any unpacked VM disk is `30GB`. To alter that size edit `/etc/containerd/config.toml` and restart containerd.
+## The containerd config
 
-```diff
-[plugins]
-  [plugins."io.containerd.snapshotter.v1.devmapper"]
-    pool_name = "dicer-thinpool"
-    root_path = "/var/lib/containerd/devmapper"
--   base_image_size = "30GB"
-+   base_image_size = "50GB"
-    discard_blocks = true
+The script writes this to the containerd config (version 3), with the host's platform:
+
+```toml
+[plugins."io.containerd.snapshotter.v1.devmapper"]
+  pool_name = "dicer-thinpool"
+  root_path = "/var/lib/dicer/devmapper/snapshotter"
+  base_image_size = "10GB"
+  fs_type = "ext4"
+  discard_blocks = true
+
+[[plugins."io.containerd.transfer.v1.local".unpack_config]]
+  platform = "linux/amd64"
+  snapshotter = "overlayfs"
+  differ = "walking"
+
+[[plugins."io.containerd.transfer.v1.local".unpack_config]]
+  platform = "linux/amd64"
+  snapshotter = "devmapper"
+  differ = "walking"
 ```
 
-```sh
-sudo systemctl restart containerd
+containerd's transfer service only unpacks into the snapshotters listed in `unpack_config`. Setting the list replaces the default, so both `overlayfs` and `devmapper` are listed.
+
+Check the snapshotter after a restart:
+
+```bash
+sudo ctr plugins ls | grep devmapper
 ```
 
-## Configure DicerVM to use Devmapper
+The `STATUS` column should say `ok`. When it says `error`, `journalctl -u containerd` shows why, and `sudo dmsetup status dicer-thinpool` shows the pool.
 
-```diff
-config:
-  host_groups:
-  - name: vm
--   storage: image
--   storage_size: 25G
-+   storage: devmapper
-```
+## Production
 
-The `storage_size` field cannot be specified for Devmapper. So whatever size was setup for snapshots during the installation will be the size used for all VMs.
+A loop-backed pool adds a layer of indirection and depends on the backing files. For production, put the pool on a dedicated block device (for example with LVM, as described in containerd's devmapper documentation) and point the same containerd config at it. The daemon only needs the snapshotter to be named `devmapper` and working.
