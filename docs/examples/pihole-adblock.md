@@ -1,14 +1,8 @@
-<!-- TODO: rewrite for DicerVM -->
+# Pi-hole ad blocker
 
-# PiHole Adblocker Example with DicerVM
-
-PiHole is a common adblocker for home networks. This example shows how to run PiHole in a microVM.
-
-You can use a regular PC like an N100 or a Raspberry Pi.
+[Pi-hole](https://pi-hole.net/) is a DNS server that blocks ad and tracking domains for a home network. This example installs it in a VM with userdata.
 
 ## Userdata
-
-The automated installation of PiHole uses a custom userdata script.
 
 Save this as `setup-pihole.sh`:
 
@@ -112,57 +106,41 @@ PIHOLE_BIN="/usr/local/bin/pihole"; [ -x "$PIHOLE_BIN" ] || PIHOLE_BIN="/usr/bin
 echo "Test locally: dig +short openfaas.com @127.0.0.1 || true"
 ```
 
-Generate an admin password for PiHole and save it in the `.secrets`. DicerVM will copy the secret into the VM, see: [dicer secrets](/docs/reference/secrets) for more information.
+## Admin password
+
+Store a generated admin password as a [secret](/docs/reference/secrets). The script reads it from `/run/slicer/secrets/pihole-admin-pass`:
 
 ```bash
-sudo mkdir .secrets
-# Ensure only root can read/write to the secrets folder.
-sudo chmod 700 .secrets
-
-sudo /usr/bin/openssl rand -base64 18 > .secrets/pihole-admin-pass
+openssl rand -base64 18 | dicer secret create pihole-admin-pass
 ```
 
-The secret will be available on the VM at `/run/slicer/secrets/pihole-admin-pass`
+## Start the VM
 
-## VM configuration file
-
-Next, set up a modest VM configuration file with `dicer new`:
+Write a config with no VMs at startup, start the daemon, then create the VM with the secret granted. VMs created from `count:` get no secrets, so the VM is created with `dicer vm add`:
 
 ```bash
-dicer new pihole \
+dicer new pihole --count 0 > pihole.yaml
+sudo dicer up pihole.yaml
+```
+
+In another terminal:
+
+```bash
+dicer vm add pihole \
+  --secret pihole-admin-pass \
   --userdata-file setup-pihole.sh \
-  > pihole.yaml
+  --wait-userdata --timeout 10m
 ```
 
-Start the VM with the following command:
+## Use Pi-hole
+
+The serial log, `/var/log/dicer/pihole-1.txt`, shows the install. The admin interface is on port 80 of the VM, usually `http://192.168.137.2/admin`. Read the password with:
 
 ```bash
-sudo dicer up ./pihole.yaml
+dicer vm exec pihole-1 --uid 0 -- cat /run/slicer/secrets/pihole-admin-pass
 ```
 
-## Accessing PiHole
-
-Watch the logs from the serial console to see when the install is complete.
-
-```bash
-arkade get fstail
-sudo fstail /var/log/dicer/
-```
-
-Next, the PiHole admin interface will be available on port 80 of the VM's IP address.
-
-This is typically `http://192.168.137.2/admin` and the admin password we generated can be found at `.secrets/pihole-admin-pass`.
-
-Example DNS query:
-
-Add nslookup and dig to your DicerVM system if not already present
-
-```bash
-sudo apt update && \
-    sudo apt install -qy dnsutils
-```
-
-Perform a lookup using PiHole as the DNS server:
+Query it from the host (`nslookup` is in the `dnsutils` package):
 
 ```bash
 # Should work fine
@@ -172,39 +150,33 @@ nslookup openfaas.com 192.168.137.2
 nslookup doubleclick.net 192.168.137.2
 ```
 
-To use PiHole from another machine, you have a couple of options:
+To use Pi-hole from other machines on the LAN, either:
 
-1. Log into your router and add a static route for the VM's IP address via the dicer host. Then set the DNS server under the router's DHCP settings to the PiHole VM's IP address.
-2. Enable DNAT via iptables from the DicerVM host to the PiHole VM, then go into your home router and set the DNS server under the router's DHCP settings to the DicerVM host's IP address.
+1. Add a static route on the router for the VM's subnet through the DicerVM host (`dicer vm route pihole.yaml` prints the route), then set the router's DHCP DNS server to the VM's IP address.
+2. Forward DNS from the DicerVM host to the VM with DNAT, then set the router's DHCP DNS server to the host's IP address.
 
-Example DNAT rule for iptables:
+DNAT rules with iptables:
 
 ```bash
-# First, clear any existing DNS DNAT rules to avoid conflicts
-# Optional step..
-# sudo iptables -t nat -F PREROUTING
-
-# Set your PiHole VM IP and detect the network interface
-export PIHOLE_IP=192.168.136.2  # Update this to match your actual PiHole VM IP
-export SLICER_IFACE=$(ip -o -4 route show to default | awk '{print $5}' | head -n1)
-
-echo "DicerVM host interface: $SLICER_IFACE"
-echo "PiHole VM IP: $PIHOLE_IP"
+# The Pi-hole VM's IP and the host's LAN interface
+export PIHOLE_IP=192.168.137.2  # the VM's IP address
+export HOST_IFACE=$(ip -o -4 route show to default | awk '{print $5}' | head -n1)
 
 # Add DNAT rules for DNS traffic coming from the external interface
-sudo iptables -t nat -A PREROUTING -i $SLICER_IFACE -p udp --dport 53 -j DNAT --to-destination $PIHOLE_IP:53
-sudo iptables -t nat -A PREROUTING -i $SLICER_IFACE -p tcp --dport 53 -j DNAT --to-destination $PIHOLE_IP:53
+sudo iptables -t nat -A PREROUTING -i $HOST_IFACE -p udp --dport 53 -j DNAT --to-destination $PIHOLE_IP:53
+sudo iptables -t nat -A PREROUTING -i $HOST_IFACE -p tcp --dport 53 -j DNAT --to-destination $PIHOLE_IP:53
 
-# Add MASQUERADE rule so return traffic works properly
-sudo iptables -t nat -A POSTROUTING -j MASQUERADE
+# Masquerade forwarded DNS so replies go back through the host
+sudo iptables -t nat -A POSTROUTING -d $PIHOLE_IP -p udp --dport 53 -j MASQUERADE
+sudo iptables -t nat -A POSTROUTING -d $PIHOLE_IP -p tcp --dport 53 -j MASQUERADE
 ```
 
-If you'd also like a rule for the admin dashboard, so it's also accessible from the host IP:
+To reach the admin interface on the host's IP address too:
 
 ```bash
-# Set your PiHole VM IP and detect the network interface
-export PIHOLE_IP=192.168.136.2  # Update this to match your actual PiHole VM IP
-export SLICER_IFACE=$(ip -o -4 route show to default | awk '{print $5}' | head -n1)
+# The Pi-hole VM's IP and the host's LAN interface
+export PIHOLE_IP=192.168.137.2  # the VM's IP address
+export HOST_IFACE=$(ip -o -4 route show to default | awk '{print $5}' | head -n1)
 
-sudo iptables -t nat -A PREROUTING -i $SLICER_IFACE -p tcp --dport 80 -j DNAT --to-destination $PIHOLE_IP:80
+sudo iptables -t nat -A PREROUTING -i $HOST_IFACE -p tcp --dport 80 -j DNAT --to-destination $PIHOLE_IP:80
 ```
