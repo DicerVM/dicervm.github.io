@@ -1,136 +1,59 @@
-<!-- TODO: rewrite for DicerVM -->
+# Share files over NFS
 
-# Share files between host and VM with NFS
+DicerVM has no shared folders between the host and VMs. To share a directory, export it from the host over NFS and mount it in the VMs. For one-off transfers, [`dicer cp`](/docs/tasks/copy-files) needs no setup.
 
-Neither Firecracker nor Cloud Hypervisor support "shared folders" natively, but it is on the immediate roadmap to add this capability to the `dicer-agent`.
+This page assumes a host group in bridge mode with the default subnet `192.168.137.0/24`, where the host is `192.168.137.1`. If the group has `allow` or `drop` rules, they must let the VMs reach the host's NFS port (2049).
 
-For the time being, one of the most convenient options is to use [NFS (Network File System)](https://en.wikipedia.org/wiki/Network_File_System) to share files between your host machine and its microVMs. This is particularly useful for development workflows, data processing, or when you need persistent storage that survives VM restarts.
-
-You should also consider [`dicer cp`](/docs/tasks/copy-files) as an alternative to NFS, along with a self-hosted S3 server and SSH-based solutions like sshfs, sftp, scp and restic.
-
-This example shows you how to set up an NFS server on your host machine and mount it from within a VM.
-
-## Prerequisites
-
-You'll need a running VM. Follow the [walkthrough](/docs/getting-started/walkthrough) to create one if you haven't already.
-
-## Set up the NFS server on the host
-
-Install the NFS kernel server on your host machine:
+## NFS server on the host
 
 ```bash
-sudo apt update && sudo apt install -y nfs-kernel-server
-```
-
-Create a directory to share with your VMs:
-
-```bash
+sudo apt install -y nfs-kernel-server
 sudo mkdir -p /srv/dicer_share
 sudo chown nobody:nogroup /srv/dicer_share
 ```
 
-Configure the NFS exports by editing `/etc/exports`:
-
-```bash
-sudo nano /etc/exports
-```
-
-Add the following line to allow your DicerVM network access to the share. Replace the network CIDR with your actual DicerVM network configuration (the default usded in the walkthrough is `192.168.137.0/24`):
+Add the export to `/etc/exports`, using your host group's subnet:
 
 ```
 /srv/dicer_share 192.168.137.0/24(rw,sync,no_subtree_check)
 ```
 
-Apply the configuration changes:
+Apply it and start the server:
 
 ```bash
 sudo exportfs -ra
-```
-
-Start and enable the NFS server:
-
-```bash
 sudo systemctl enable --now nfs-server
-```
-
-You can verify the export is active:
-
-```bash
 sudo exportfs -v
 ```
 
-## Mount the NFS share in your VM
-
-> This section provides manual setup instructions. For an automated setup using [userdate](/docs/tasks/userdata), see [Automate NFS setup with userdata](#automate-nfs-setup-with-userdata)
-
-Connect to your VM via SSH:
+## Mount the share in a VM
 
 ```bash
-ssh ubuntu@192.168.137.2
+dicer vm exec vm-1 --uid 0 -- "apt-get update && apt-get install -y nfs-common"
+dicer vm exec vm-1 --uid 0 -- "mkdir -p /mnt/dicer_share && mount -t nfs 192.168.137.1:/srv/dicer_share /mnt/dicer_share"
+dicer vm exec vm-1 -- "echo hello | sudo tee /mnt/dicer_share/test.txt"
 ```
 
-Inside the VM, install the NFS client utilities:
+The file appears on the host as `/srv/dicer_share/test.txt`.
+
+To mount it at every boot, add it to the VM's `/etc/fstab`:
 
 ```bash
-sudo apt update && sudo apt install -y nfs-common
+dicer vm exec vm-1 --uid 0 -- \
+  "echo '192.168.137.1:/srv/dicer_share /mnt/dicer_share nfs defaults,_netdev 0 0' >> /etc/fstab"
 ```
 
-Create a mount point:
-
-```bash
-sudo mkdir -p /mnt/dicer_share
-```
-
-Mount the NFS share from your host (replace `192.168.137.1` with your actual host IP if different):
-
-```bash
-sudo mount -t nfs 192.168.137.1:/srv/dicer_share /mnt/dicer_share
-```
-
-Test the connection by creating a file:
-
-```bash
-echo "Hello from VM!" | sudo tee /mnt/dicer_share/test.txt
-```
-
-You should be able to see this file on your host at `/srv/dicer_share/test.txt`.
-
-## Make the mount persistent
-
-To automatically mount the NFS share when the VM boots, add it to `/etc/fstab`:
-
-```bash
-echo "192.168.137.1:/srv/dicer_share /mnt/dicer_share nfs defaults 0 0" | sudo tee -a /etc/fstab
-```
-
-Test the fstab entry:
-
-```bash
-sudo umount /mnt/dicer_share
-sudo mount -a
-```
-
-## Automate NFS setup with userdata
-
-You can automate the NFS client setup by adding userdata to your VM configuration.
+## For every VM, with userdata
 
 ```yaml
 config:
   host_groups:
   - name: vm
     userdata: |
-      #!/bin/bash
-      # Install NFS client
-      apt update && apt install -y nfs-common
-
-      # Create mount point
+      apt-get update && apt-get install -y nfs-common
       mkdir -p /mnt/dicer_share
-
-      # Add to fstab for persistent mounting
-      echo "192.168.137.1:/srv/dicer_share /mnt/dicer_share nfs defaults 0 0" >> /etc/fstab
-
-      # Mount immediately
+      echo "192.168.137.1:/srv/dicer_share /mnt/dicer_share nfs defaults,_netdev 0 0" >> /etc/fstab
       mount -a
 ```
 
-With this configuration, you can increase the VM count in your host group and all VMs will automatically have the NFS share mounted.
+Each new VM in the group then mounts the share on first boot and after every reboot.

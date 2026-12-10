@@ -1,174 +1,114 @@
-<!-- TODO: rewrite for DicerVM -->
-
 # Execute commands in a VM
 
-Just like [copying files in and out of a VM](/docs/tasks/copy-files), executing commands can be done in several ways:
+Commands can reach a VM in three ways:
 
-* Initially, via a userdata script or userdata file specified in the host group or via the API/CLI create command after DicerVM has been started.
-* Through SSH assuming direct network access is available to the VM via the LAN or a VPN.
-* Through DicerVM's REST API - using your own client, the SDK or the `dicer` CLI.
+- userdata, run once at first boot (see [Userdata](/docs/tasks/userdata)),
+- SSH, when the client has a route to the VM,
+- the REST API, through `dicer vm exec`, the SDKs or your own client. This goes through the guest agent and needs no network access to the VM.
 
-The exec command allows you to run commands remotely on VMs. The first argument is the instance to run the commands on, `--` optionally separates the dicer CLI options from the command to run on the VM.
+## dicer vm exec
 
-```bash
-# Run a command as the VM's default non-root user
-dicer vm exec vm-1 whoami
-```
-DicerVM allows you to control the command execution context, including user permissions and working directory.
+The first argument is the VM's hostname or name. `--` separates `dicer`'s options from the command.
 
 ```bash
-# Run a command as root
-dicer vm exec vm-1 --uid 0 whoami
-```
+# As the guest's default non-root user
+dicer vm exec vm-1 -- whoami
 
-Change the working directory and run commands with arguments:
+# As root
+dicer vm exec vm-1 --uid 0 -- whoami
 
-```bash
-# Execute command in specific directory
-dicer vm exec vm-1 --cwd /var/log -- ls -la
+# In another directory, with environment variables
+dicer vm exec vm-1 --cwd /var/log --env FOO=bar -- ls -la
 ```
 
-Control shell interpretation for complex commands:
+The command runs through `/bin/bash -lc` by default, so pipes and `&&` work in a single quoted argument. `--shell` picks another interpreter, and `--shell ""` runs the program directly:
 
 ```bash
-# Use default bash shell for complex commands with pipes
 dicer vm exec vm-1 -- "ls -l | sort"
-
-# Use custom shell interpreter
-dicer vm exec vm-1 --shell /bin/zsh -- "echo $SHELL"
-
-# Execute directly without shell (faster for simple commands)
-dicer vm exec vm-1 --shell "" whoami
+dicer vm exec vm-1 --shell /bin/sh -- "echo \$0"
+dicer vm exec vm-1 --shell "" -- whoami
 ```
 
-Combine with local commands using pipes and STDIO:
+stdout and stderr are streamed as they arrive, and `dicer vm exec` exits with the command's exit code.
+
+### stdin
+
+Local stdin is passed to the command when it is a file, or a pipe or socket that already has data or has been closed. An idle pipe is ignored. `--stdin` always attaches it and `--stdin=false` never does.
 
 ```bash
-# Pipe local file content to VM command
-cat /etc/hostname | dicer vm exec vm-1 -- base64 --wrap 9999
+cat /etc/hostname | dicer vm exec vm-1 -- base64
 ```
 
-## Streaming vs buffered exec via the REST API
+### Interactive programs
 
-The `/vm/{hostname}/exec` REST endpoint ships two response shapes:
-
-- **Streaming** (default) - NDJSON frames as output arrives. Preferred
-  for long-running commands where you want live stdout/stderr, or when
-  you want to measure process-start latency separately from first-byte
-  latency using the typed `started` frame.
-- **Buffered** - add `buffered=true` to get a single JSON document with
-  `stdout`, `stderr`, and `exit_code` once the process exits. Preferred
-  for short "run one thing, give me the result" calls; avoids the need
-  for client-side NDJSON parsing.
+`--tty` (`-t`) runs the command on a terminal in the guest, for editors, `top`, REPLs and `sudo` prompts. stdout and stderr arrive merged, window size changes are passed on, and `Ctrl+]` detaches. The exit code is still the command's.
 
 ```bash
-# Streaming (default)
-curl --unix-socket ~/slicer-mac/slicer.sock \
-  -X POST "http://localhost/vm/vm-1/exec?cmd=uname&args=-a"
+dicer vm exec vm-1 --tty -- htop
+```
+
+For a login shell, use `dicer shell vm-1`.
+
+## Through the REST API
+
+`POST /vm/{hostname}/exec` takes the command in the query string: `cmd`, repeated `args` and `env`, and optionally `uid`, `gid`, `cwd`, `shell` and `stdin=true`.
+
+The response is streamed as NDJSON frames (`started`, `stdout`, `stderr`, then one `exit` frame) as output arrives. With `buffered=true` it is one JSON object once the command has exited. `buffered=true` cannot be combined with `stdin`.
+
+```bash
+TOKEN=$(sudo cat /var/lib/dicer/auth/token)
+
+# Streaming
+curl -s -H "Authorization: Bearer $TOKEN" -X POST \
+  "http://127.0.0.1:8080/vm/vm-1/exec?cmd=uname&args=-a"
 
 # Buffered
-curl --unix-socket ~/slicer-mac/slicer.sock \
-  -X POST "http://localhost/vm/vm-1/exec?buffered=true&cmd=uname&args=-a"
-# → {"stdout":"Linux vm-1 ...\n","stderr":"","exit_code":0}
+curl -s -H "Authorization: Bearer $TOKEN" -X POST \
+  "http://127.0.0.1:8080/vm/vm-1/exec?buffered=true&cmd=uname&args=-a"
 ```
 
-`buffered=true` does not accept `stdin`; use the streaming endpoint if
-you need to pipe stdin data.
+See the [REST API reference](/docs/reference/api#execute-commands) for the frame format.
 
-## Long-running commands: `bg exec`
+## Background commands
 
-`dicer vm exec` blocks the caller until the command exits. For a dev server,
-a long build, or any process you want to walk away from, use `dicer bg exec`
-(or the longer `dicer vm bg exec`) - the child is detached at launch, survives
-client disconnect, and captures its output into an agent-side ring buffer you
-can reconnect to at any time.
+`dicer vm exec` blocks until the command exits. For a dev server or a long build, `dicer bg exec` (or `dicer vm bg exec`) starts a command that keeps running after the client exits. Its output is kept in a ring buffer in the guest agent, which the client can read and follow later.
 
-### Three forms for specifying the command
+### Giving the command
 
-`bg exec` accepts the command in three forms. All three produce the same
-daemon at runtime; pick whichever fits your call site.
-
-**Positional form** - your shell tokenizes. Typical for humans typing at a
-prompt:
+Background commands run without a shell by default. There are three forms:
 
 ```bash
+# Positional: the program and its arguments as separate words
 dicer bg exec vm-1 --cwd /home/ubuntu/app -- npm run dev
-```
 
-**Explicit form** - deterministic, no shell-quoting concerns. Designed for
-scripts, agents, and anywhere you're constructing the argv programmatically:
-
-```bash
-dicer bg exec vm-1 --cmd npm --arg run --arg dev
-# or short flags:
+# Explicit: no quoting issues, for scripts and agents
 dicer bg exec vm-1 -c npm -a run -a dev
-```
 
-`--cmd`/`-c` is the binary; `--arg`/`-a` is repeatable and order-preserving.
-Mutually exclusive with positional form and with `--shell`.
-
-**Shell form** - opt in to shell semantics (`$VAR` expansion, globs, pipes,
-`&&`/`||`, chained statements). Pick a shell path with `--shell`/`-s`:
-
-```bash
+# Shell: variable expansion, pipes, &&
 dicer bg exec vm-1 -s /bin/bash -- "cd /home/ubuntu/app && FOO=bar npm run dev"
 ```
 
-### Process tree and kill semantics
+`-c`/`--cmd` is the program and `-a`/`--arg` is repeatable. The explicit form cannot be combined with positional arguments or `--shell`.
 
-The shell form wraps the command in `<shell> -lc "<your string>"`. For the
-common case of a single command as the script, bash automatically `exec`s the
-final command in place of itself - so the process tree is clean and the
-daemon is the tracked PID. `dicer bg kill` signals the daemon directly; no
-stray shell wrapper.
+The shell form runs `<shell> -lc "<string>"`. To make sure the tracked process is your program rather than the shell, start it with `exec`: `-- "cd /app && exec ./server"`.
 
-For scripts where this auto-optimisation doesn't apply (traps, background
-jobs, or anything where you want to be sure), write `exec` in your script
-yourself:
+`bg exec` prints the exec ID. `--json` prints the full launch response, and `--follow` streams the output and exits with the command's exit code.
+
+### Managing background commands
 
 ```bash
-dicer bg exec vm-1 -s /bin/bash -- "cd /app && exec ./my-server --flag"
+dicer bg list   vm-1                          # running and exited, not yet removed
+dicer bg info   vm-1 EXEC_ID                  # status
+dicer bg logs   vm-1 EXEC_ID --follow --from-id 0
+dicer bg kill   vm-1 EXEC_ID --signal TERM --grace 5s
+dicer bg wait   vm-1 EXEC_ID --timeout 10m
+dicer bg remove vm-1 EXEC_ID                  # free the record and its buffer
 ```
 
-The explicit form (`-c`/`-a`) never involves a shell, so the tree is clean
-by construction regardless.
-
-Once launched, use the `dicer vm bg` subcommands to observe and reap the
-process. They wrap the `/vm/{hostname}/exec/{exec_id}` family of endpoints:
-
-```bash
-dicer bg list   vm-1                   # table of running + exited-not-reaped
-dicer bg info   vm-1 ex_abc123         # JSON status snapshot
-dicer bg logs   vm-1 ex_abc123 --follow --from-id 0   # stream
-dicer bg kill   vm-1 ex_abc123 --signal TERM --grace 5s
-dicer bg wait   vm-1 ex_abc123 --timeout 10m
-dicer bg remove vm-1 ex_abc123         # free the ring buffer
-```
-
-Same subcommands work under `dicer vm bg <...>` - the top-level `dicer bg`
-is a shortcut alias mirroring `dicer ls`, `dicer shell`, `dicer cp`.
-
-Key properties:
-
-* **Detached at launch** - the child is its own session and process group, so
-  killing the `dicer` CLI does not kill the child.
-* **Ring buffer (1 MiB default)** - stdout + stderr + control frames share the
-  buffer. Pass `--ring-bytes 4M` on `vm bg exec` for larger workloads. The
-  server enforces an agent-wide 256 MiB cap across all concurrent background
-  execs.
-* **`from_id` resume** - `vm bg logs --follow --from-id N` picks up at frame
-  `N`. If the buffer has evicted history since, the stream emits a
-  `type=gap` frame describing how much was lost, then resumes from the
-  oldest available id.
-* **Explicit reap** - the ring lives until `vm bg remove`. After reap, all
-  subsequent info/logs/kill/wait calls return `410 Gone`. Callers that launch
-  many execs and never reap them will eventually hit the agent-wide cap.
-* **v1 scope: no agent-restart survival** - if the guest agent exits, its
-  registry of background execs is lost and the children die with it. Suitable
-  for dev servers, CI-style long builds, and AI-agent workflows, not for
-  daemonised services across reboots.
-
-See the OpenAPI spec for the underlying REST surface
-(`POST /vm/{hostname}/exec?background=true`, plus `GET/DELETE` on
-`/vm/{hostname}/exec/{exec_id}` and `/logs`, `/kill`, `/wait-exit`
-sub-resources).
+- The command runs in its own session, so stopping the client does not stop it.
+- stdout and stderr share a ring buffer of 1 MiB by default; `--ring-bytes 4M` sets another size. All background commands in a VM share a budget of 256 MiB.
+- `bg logs --from-id N` resumes at frame N. When older output has been evicted, a `gap` frame reports how much was lost.
+- `bg kill` sends `--signal` (default TERM) and sends KILL after `--grace` (default 5s).
+- `bg wait` exits 0 once the command has exited, whatever its exit code, and fails on timeout.
+- An exited command's output stays until `bg remove`. After that, requests for it return 410.
+- Background commands do not survive a restart of the guest agent or a reboot of the VM. Use a systemd unit for services.

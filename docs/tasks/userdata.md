@@ -1,105 +1,63 @@
-<!-- TODO: rewrite for DicerVM -->
+# Userdata
 
-# Userdata for microVMs
+Userdata is a shell script that customises a VM on its first boot: installing packages, configuring services, adding users. To bake the same changes into an image instead, see [Build a custom image](/docs/tasks/custom-image).
 
-Userdata can be used to customise VMs on first boot. Another option is to [build a custom image](/docs/tasks/custom-image).
+## How it runs
 
-This can include anything from installing packages, configuring services, or setting up user accounts.
+The guest agent runs userdata at boot, after it has applied the hostname, DNS, SSH keys, CA certificates and secrets:
 
-If you wanted to run AI agents within DicerVM, you could use userdata to install a custom AI framework, library, or agent for Remote Procedure Control (RPC).
+- as root, with `/bin/bash` (or `/bin/sh` when bash is missing), from `/`,
+- with a minimal environment: `PATH`, `HOME=/root`, `USER=root`, `LANG=C.UTF-8`, and `TARGET_USER` set to the guest's default user (`ubuntu`),
+- with stdout and stderr appended to `/var/log/dicer-userdata.log` in the VM.
 
-## Inline userdata in the config file
+It runs once per VM. The agent records the exit code and does not run the same script again on later boots. The guest agent is ready for commands before userdata finishes.
 
-```diff
+## In the config file
+
+```yaml
 config:
   host_groups:
   - name: agent
-+   userdata: |
-+     # Install Ollama
-+     curl -fsSL https://ollama.com/install.sh | sh
-+
-+     # Install a hard-coded SSH key for remote administration
-+
-+     echo "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC3... user@host" | tee -a /home/ubuntu/.ssh/authorized_keys
-+     chmod 600 /home/ubuntu/.ssh/authorized_keys
-+     chown ubuntu:ubuntu /home/ubuntu/.ssh/authorized_keys
+    userdata: |
+      curl -fsSL https://get.docker.com | sh
+      usermod -aG docker "$TARGET_USER"
 ```
 
-You could also install something like Docker like this:
+Or from a file, relative to the directory `dicer up` runs in:
 
-```diff
+```yaml
 config:
   host_groups:
   - name: agent
-+   userdata: |
-+     # Install Docker
-+     curl -fsSL https://get.docker.com | sh
+    userdata_file: ./userdata.sh
 ```
 
-## Userdata via a local file
+The file is read each time a VM is created. `dicer new --userdata-file ./userdata.sh` copies the file's contents into the generated config as `userdata`.
 
-Instead of inlining long scripts in the config file, you can reference a local file.
-
-```diff
-config:
-  host_groups:
-  - name: agent
-+   userdata_file: ./userdata.sh
-```
-
-Then simply write the script in `userdata.sh`, here's one to set up Docker:
+## Per VM, with the CLI
 
 ```bash
-#!/bin/bash
-# Install Docker
-curl -fsSL https://get.docker.com | sh
-# Add user to docker group
-usermod -aG docker ubuntu
+dicer vm add agent --userdata-file ./userdata.sh --wait-userdata
 ```
 
-## Userdata via the CLI
+`--userdata` takes the script inline. `--wait-userdata` returns once the script has finished. Userdata given on the command line replaces the host group's.
 
-You can add and remove VMs via DicerVM's API directly using HTTP, or using the DicerVM CLI itself as a client.
-
-If you had a hostgroup named `agents`, you could run:
+To wait for a VM that is already starting:
 
 ```bash
-
-USERDATA=$(echo '# Install Ollama\ncurl -fsSL https://ollama.com/install.sh | sh' | jq -Rs .)
-
-curl -sLSf http://127.0.0.1:8080/hostgroup/agents/nodes \
-    -H "Content-Type: application/json" \
-    -d "{
-      \"userdata\": $USERDATA
-    }"
+dicer ready agent-1 --userdata
 ```
 
-For longer userdata scripts, you can save them to a file and reference it:
+`dicer vm health agent-1` shows whether userdata has run and its exit code.
+
+## Per VM, with the API
 
 ```bash
-# Create userdata.sh
-cat > userdata.sh << EOF
-#!/bin/bash
+TOKEN=$(sudo cat /var/lib/dicer/auth/token)
 
-# Install Docker
-curl -fsSL https://get.docker.com | sh
-
-# Add user to docker group
-usermod -aG docker ubuntu
-EOF
-
-# Use the file in your API call
-curl -sLSf http://127.0.0.1:8080/hostgroup/agents/nodes \
-    -H "Content-Type: application/json" \
-    -d "{
-      \"userdata\": $(cat userdata.sh | jq -Rs .)
-    }"
+curl -sf -H "Authorization: Bearer $TOKEN" \
+  "http://127.0.0.1:8080/hostgroup/agent/nodes?wait=userdata&timeout=5m" \
+  -d "{\"userdata\": $(jq -Rs . < userdata.sh)}"
 ```
 
-Or you can use the CLI for more convenience:
-
-```bash
-dicer vm launch agents \
-    --userdata-file ./userdata.sh \
-    --wait-userdata
-```
+With `wait=userdata` the request returns once userdata has finished. If `timeout` passes first, the API returns 408 and deletes the VM.

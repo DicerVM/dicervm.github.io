@@ -1,128 +1,88 @@
-<!-- TODO: rewrite for DicerVM -->
+# Logs and monitoring
 
-# Logs & Monitoring
+## Daemon logs
 
-## Logs
+`dicer up` logs to stderr with timestamps. Under systemd the logs go to the journal:
 
-The output of the serial console which contains boot-up messages and output from the init system is available at `/var/log/dicer`.
+```bash
+sudo journalctl -u dicer -f
+```
 
-So for the quickstart, with 1x VM in a hostgroup named vm, you can view the log with:
+`--log-level` sets the filter, for example `debug` or `warn,dicerd=debug`. Without it, `DICER_LOG` and then `RUST_LOG` are used, and the default is `info`. The same flag and variables apply to client commands, which log to stderr and print their output to stdout.
+
+## VM console logs
+
+The serial console of each VM, with kernel and systemd boot messages, is written to `/var/log/dicer/HOSTNAME.txt` (`--log-dir` changes the directory):
 
 ```bash
 sudo tail -f /var/log/dicer/vm-1.txt
 ```
 
-These logs are also available via the [REST API](/docs/reference/api) or the CLI:
+The CLI reads the same log through the API:
 
 ```bash
-sudo dicer logs vm-1               # Tail the last 20 lines (default)
-sudo dicer logs vm-1 --lines 50    # Tail the last 50 lines
-sudo dicer logs vm-1 --lines 0     # Print the whole file
+dicer vm logs vm-1               # the last 20 lines
+dicer vm logs vm-1 --lines 50
+dicer vm logs vm-1 --lines 0     # the whole log
 ```
 
-## Monitoring
+Inside a VM, userdata output is in `/var/log/dicer-userdata.log`.
 
-When the `dicer-vmmeter.service` is loaded and running, then system utilization data can be collected via the `dicer vm top` command.
+## Resource usage: dicer vm top
 
-If you need more monitoring that is available, feel free to let us know what you're looking for.
+The guest agent reports CPU, memory, disk and network figures for its VM. `dicer vm top` prints them for every VM, or for one:
 
-### Prometheus metrics via `/metrics`
+```bash
+dicer vm top
+dicer vm top vm-1
+dicer vm top --json
+```
 
-DicerVM exposes Prometheus metrics at the `/metrics` endpoint on the API server. This endpoint uses the same auth as the rest of the API. If auth is enabled, supply a bearer token.
+The table has these columns:
 
-Example curl (local token file):
+- `CPU`: vCPUs
+- `L1`, `L5`, `L15`: load average over 1, 5 and 15 minutes
+- `MEM_USED`, `MEM_FREE`: memory used and available in the VM
+- `DISK_USED%`, `DISK_FREE`: root filesystem usage
+- `NET_RX/s`, `NET_TX/s`: network traffic per second
+- `DR/s`, `DW/s`: disk reads and writes per second
+- `UP`: uptime
+
+Rates are measured over one second. `dicer vm top` prints one table and exits. The figures come from `GET /nodes/stats` and `GET /node/{hostname}/stats`.
+
+## Prometheus metrics
+
+`GET /metrics` returns metrics in the Prometheus text format. It needs the API token like the rest of the API.
 
 ```bash
 curl -H "Authorization: Bearer $(sudo cat /var/lib/dicer/auth/token)" \
   http://127.0.0.1:8080/metrics
 ```
 
-Example curl (explicit token value):
+There is one metric:
 
-```bash
-curl -H "Authorization: Bearer TOKEN_VALUE" \
-  http://127.0.0.1:8080/metrics
+- `dicer_vms` (gauge): the number of VMs, with labels `hostgroup` and `status` (`Running`, `Paused` or `Stopped`).
+
+```
+# HELP dicer_vms Number of VMs by host group and status.
+# TYPE dicer_vms gauge
+dicer_vms{hostgroup="vm",status="Running"} 2
 ```
 
-Common metric names:
-
-- `slicer_vm_launch_total` (labels: `host_group`, `code`)
-- `slicer_vm_running` (labels: `host_group`, `api`, `state`)
-- `slicer_vm_gpu_count` (labels: `host_group`)
-- `slicer_api_requests_total` (labels: `method`, `code`)
-- `slicer_api_request_duration_seconds` (labels: `method`, `code`)
-- `slicer_system_load_avg_1`
-- `slicer_system_load_avg_5`
-- `slicer_system_load_avg_15`
-- `slicer_system_memory_total_bytes`
-- `slicer_system_memory_available_bytes`
-- `slicer_system_egress_tx`
-- `slicer_system_egress_rx`
-- `slicer_system_open_files`
-- `slicer_system_open_connections`
-
-Note: `slicer_system_egress_*` uses the primary egress adapter detected at runtime. You can override it with `SLICER_EGRESS_ADAPTER`.
-
-Prometheus scrape config (with token file):
+A scrape config. The token file must be readable by the Prometheus user, so point it at a copy of the token:
 
 ```yaml
 scrape_configs:
   - job_name: dicer
     metrics_path: /metrics
-    scheme: http
-    bearer_token_file: /var/lib/dicer/auth/token
+    authorization:
+      credentials_file: /etc/prometheus/dicer-token
     static_configs:
-      - targets:
-          - 127.0.0.1:8080
+      - targets: ["127.0.0.1:8080"]
 ```
 
-### View utilization via `dicer vm top`
+`GET /healthz` returns `OK` without authentication, for liveness checks.
 
-```bash
-$ dicer vm top
+## Metrics from inside VMs
 
-HOST   IP             CPU  L1    L5    L15   MEM_USED  MEM_FREE  DISK_USED%  DISK_FREE  NET_RX/s  NET_TX/s  DR/s  DW/s  UP
-k3s-2  192.168.136.3  2    0.00  0.00  0.00  159MB     3669MB    2.2         29.2GB     0B/s      0B/s      0B/s  0B/s  7m45s
-k3s-1  192.168.136.2  2    0.00  0.00  0.00  154MB     3674MB    2.2         29.2GB     0B/s      0B/s      0B/s  0B/s  7m45s
-```
-
-Breakdown:
-
-* CPU - vCPU allocated
-* L1, L5, L15 - Load average over 1, 5 and 15 minutes
-* MEM_USED - Memory used by the VM
-* MEM_FREE - Memory free in the VM
-* DISK_USED% - Percentage of disk used in the VM
-* DISK_FREE - Disk space free in the VM
-* NET_RX/s - Network received per second
-* NET_TX/s - Network transmitted per second
-* DR/s - Disk read per second
-* DW/s - Disk write per second
-* UP - Uptime of the VM
-
-To simulate resource usage, you could download [Geekbench 6](https://www.geekbench.com/) and run a benchmark. Note that the Arm preview for Geekbench 6 may not fully complete on an Arm system. 
-
-If dicer is running remotely:
-
-```bash
-$ dicer vm top --api http://192.168.1.114:8080
-```
-
-If dicer is running remotely but requires authentication:
-
-```bash
-$ dicer vm top --url http://192.168.1.114:8080 --token TOKEN_VALUE
-$ dicer vm top --url http://192.168.1.114:8080 --token-file ./token
-```
-
-When DicerVM is running locally, the CLI reads the auth token from `/var/lib/dicer/auth/token`. Members of the `dicer` group can read it without `sudo`.
-
-```bash
-$ dicer vm top
-```
-
-### Automated monitoring with `node_exporter`
-
-The Open Source [node_exporter](https://github.com/prometheus/node_exporter) project from the Prometheus project can be used to collect system metrics from each VM, you can install the agent as a systemd unit file through userdata, or a custom base image.
-
-[Prometheus](https://prometheus.io/) or the [Grafana Agent](https://grafana.com/docs/grafana-cloud/agent/) can then be run on the host, or somewhere else to collect the metrics and store them in a time-series database.
+For detailed system metrics from each VM, run [node_exporter](https://github.com/prometheus/node_exporter) in the VMs, installed through userdata or a custom image, and scrape it from the host.

@@ -1,57 +1,40 @@
-<!-- TODO: rewrite for DicerVM -->
+# Intercept VM egress with Squid
 
-# Intercept VM egress
+DicerVM has its own egress proxy, run by the daemon, that filters VM traffic by host and injects credentials. See [Proxy](/docs/proxy/overview); it is the simpler option.
 
-When an agent runs inside a dicer VM - a coding agent, a scripted
-task, anything making outbound HTTP(S) calls - you often want a
-gatekeeper between it and the public internet. Typical reasons:
+This page shows the alternative: an external Squid on the host with SSL-bump, using the host group's CA. Squid terminates TLS with certificates signed by that CA, sees the full URL of each HTTPS request and applies its ACLs. The VMs trust the certificates because the daemon installs the group's CA into each VM at boot.
 
-- **Block specific domains.** No `wikipedia.org` from sandboxes.
-- **Egress restriction.** Only allow an explicit host list, reject
-  the rest.
-- **Auditing.** Log which URLs the agent touched, with what status.
+## Prerequisites
 
-Squid with SSL-bump is the plainest way to do all three. It's an
-industry-standard forward proxy; configured to terminate TLS with a
-CA dicer has already generated, it can see the plaintext URL of
-every HTTPS request the VM makes and apply ACLs against it. The VM
-auto-trusts the on-the-fly leaf certs Squid mints because dicer
-injected the signing CA into its trust store at boot - no `-k`, no
-per-agent config.
-
-## Prereqs
-
-- **Squid with TLS support** on the host. On Debian/Ubuntu:
-  `sudo apt install squid-openssl` (the `squid` package without TLS
-  won't do SSL-bump). On Fedora/RHEL: `sudo dnf install squid`.
-- DicerVM with a host group configured for an isolated network - this
-  walkthrough uses the bridge gateway `192.168.137.1` as the proxy IP.
+- Squid built with TLS support. On Debian and Ubuntu: `sudo apt install squid-openssl`. On Fedora and RHEL: `sudo dnf install squid`.
+- A DicerVM host group as below.
 
 ## DicerVM config
 
-Generate a host group config with `--ca` so dicer mints a CA, then
-patch in the egress lockdown so the proxy is the only reachable host:
+Generate a host group, then add a CA and restrict egress so that only Squid's port on the bridge gateway is reachable:
 
 ```sh
-dicer new agents --cidr 192.168.137.0/24 --count 0 \
-  --graceful-shutdown=false --ca > agents.yaml
+dicer new agents --count 0 --cidr 192.168.137.0/24 \
+  --drop 0.0.0.0/0 --allow 192.168.137.1:3129 > agents.yaml
 ```
 
-```diff
-       network:
--        mode: "bridge"
--        bridge: bragents0
--        tap_prefix: agents
--        gateway: 192.168.137.1/24
-+        mode: "isolated"
-+        drop: ["0.0.0.0/0"]
-+        allow: ["192.168.137.1/32"]
-+      dns_servers: ["127.0.0.1"]
-```
+Add `ca` to the host group:
 
-`dns_servers: ["127.0.0.1"]` makes VM-side DNS fail locally - no
-lookups leak out onto the host network. Squid handles all DNS for
-proxied traffic.
+```yaml
+config:
+  host_groups:
+  - name: agents
+    ca:
+      generate: true
+    network:
+      bridge: bragents0
+      tap_prefix: agents
+      gateway: 192.168.137.1/24
+      drop:
+      - 0.0.0.0/0
+      allow:
+      - 192.168.137.1:3129
+```
 
 Start the daemon:
 
@@ -59,25 +42,21 @@ Start the daemon:
 sudo dicer up ./agents.yaml
 ```
 
-DicerVM creates the CA at `./.dicer/ca/agents/ca.{crt,key}`.
+With `ca.generate: true` the daemon creates the group's CA in `/var/lib/dicer/ca/agents/ca.crt` and `ca.key`, and every VM in the group trusts it. `sudo dicer ca init --hostgroup agents` creates it ahead of time without starting the daemon. See [Custom Certificate Authority](/docs/reference/ca-trust).
 
-## Stage the CA for Squid
+## Give Squid the CA
 
-Squid needs to read both the cert and the key. Copy them where its
-service user can read them:
+Copy the certificate and key where Squid's service user can read them:
 
 ```sh
-sudo install -m 0644 ./.dicer/ca/agents/ca.crt /etc/squid/dicer-ca.crt
-sudo install -m 0600 ./.dicer/ca/agents/ca.key /etc/squid/dicer-ca.key
+sudo install -m 0644 /var/lib/dicer/ca/agents/ca.crt /etc/squid/dicer-ca.crt
+sudo install -m 0600 /var/lib/dicer/ca/agents/ca.key /etc/squid/dicer-ca.key
 sudo chown proxy:proxy /etc/squid/dicer-ca.*
 ```
 
-(`proxy:proxy` is Squid's default service account on Debian/Ubuntu.
-On Fedora/RHEL it's `squid:squid`.)
+`proxy:proxy` is Squid's service account on Debian and Ubuntu; on Fedora and RHEL it is `squid:squid`.
 
-## Initialise Squid's SSL DB
-
-Squid keeps the leaves it mints in a small cert DB. Create it once:
+Create Squid's certificate database once:
 
 ```sh
 sudo rm -rf /var/spool/squid/ssl_db
@@ -87,11 +66,10 @@ sudo chown -R proxy:proxy /var/spool/squid/ssl_db
 
 ## Squid config
 
-Put this in `/etc/squid/squid.conf` (replace the whole file, or merge
-with your existing config):
+`/etc/squid/squid.conf`:
 
-```squid
-http_port 3129 \
+```
+http_port 192.168.137.1:3129 \
     ssl-bump \
     cert=/etc/squid/dicer-ca.crt \
     key=/etc/squid/dicer-ca.key \
@@ -101,77 +79,48 @@ http_port 3129 \
 sslcrtd_program /usr/lib/squid/security_file_certgen -s /var/spool/squid/ssl_db -M 4MB
 sslcrtd_children 5
 
-# Bump everything - terminate the client's TLS with a leaf we mint,
-# see the plaintext request, then re-encrypt to the upstream.
 acl step1 at_step SslBump1
 ssl_bump peek step1
 ssl_bump bump all
 
-# Ban list - matches on the CONNECT target / Host header.
 acl banned dstdomain .wikipedia.org
-
 http_access deny banned
 http_access allow all
 
 access_log /var/log/squid/access.log squid
 ```
 
-Reload Squid:
+The bridge `bragents0` and its address exist only while the daemon runs, so start Squid after the daemon:
 
 ```sh
 sudo systemctl restart squid
-sudo ss -tln | grep 3129    # confirm Squid is listening
+sudo ss -tln | grep 3129
 ```
 
-## Launch a VM and test
+## Test from a VM
 
 ```sh
 dicer vm add agents --wait
-dicer vm shell agents-1
+dicer shell agents-1
 ```
 
 Inside the VM:
 
 ```sh
-export HTTPS_PROXY=https://192.168.137.1:3129
-export NODE_EXTRA_CA_CERTS=/runner/ca.crt   # Node-only; see reference
+export HTTPS_PROXY=http://192.168.137.1:3129
 
-# Allowed - 200, TLS validates cleanly:
+# Allowed: 200
 curl -sS -o /dev/null -w '%{http_code}\n' https://example.com/
 
-# Banned - Squid replies 403 with an error page signed by dicer's CA:
+# Banned: 403 from Squid
 curl -sS -o /dev/null -w '%{http_code}\n' https://en.wikipedia.org/
 ```
 
-Expected:
+The certificate Squid presents for each site is signed by the group's CA, which the guest agent installed into the system trust store at boot, so `curl` accepts it. Node.js ignores the system store; set `NODE_EXTRA_CA_CERTS=/runner/ca.crt` for it.
 
-- `example.com` → `200`, TLS validated by the dicer CA dicer
-  already installed into `/etc/ssl/certs/` at first boot.
-- `wikipedia.org` → `403` from Squid. No TLS complaints - Squid
-  presents a leaf signed by the same trusted CA, the agent sees a
-  normal HTTP error response rather than a connection drop.
-
-Check `/var/log/squid/access.log` for the request record, including
-the URL path (visible because Squid terminated the TLS).
+`/var/log/squid/access.log` records each request with its full URL.
 
 ## Extending
 
-- **Path-level rules.** Squid ACLs can match `url_regex`, so you can
-  ban specific URL patterns even within an allowed domain.
-- **Allow-list only.** Replace `http_access allow all` with
-  `http_access allow <acl>; http_access deny all` and define an
-  allow-list of `dstdomain`s.
-- **Credential injection.** Squid can rewrite `Authorization` headers
-  via [external ACL helpers][squid-ext]. This is the same pattern as
-  Fly tokenizer or dicer's own `examples/tokenproxy`, implemented in
-  whatever language you prefer.
-
-## See also
-
-- [Trusted CAs in VMs](/docs/reference/ca-trust) - schema, BYO-CA
-  option, per-runtime env vars, revocation.
-- [Squid SSL-bump documentation][squid-bump] - peek, splice, bump
-  semantics and the `step` ACL model.
-
-[squid-bump]: https://wiki.squid-cache.org/Features/SslPeekAndSplice
-[squid-ext]: https://wiki.squid-cache.org/Features/AddonHelpers
+- `url_regex` ACLs match URL paths within an allowed domain.
+- For an allow list, define `dstdomain` ACLs, then `http_access allow <acl>` followed by `http_access deny all`.

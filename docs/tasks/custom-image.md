@@ -1,68 +1,69 @@
-<!-- TODO: rewrite for DicerVM -->
+# Build a custom image
 
-# Build a custom root filesystem
+A VM can be customised in two ways:
 
-You can customise a VM in two ways:
+1. [Userdata](/docs/tasks/userdata), run on first boot.
+2. A custom image: an OCI image built `FROM` a DicerVM image with extra `RUN` and `COPY` steps.
 
-1. Via [userdata on first boot](/docs/tasks/userdata) (a bash script included via the config file)
-2. By extending an existing root filesystem with Docker and adding various `COPY` and `RUN` statements
+A custom image moves slow setup steps out of every VM's boot, and every VM in the host group starts from the same state.
 
-When building within Docker, you must bear in mind that not all of the files shown to you will persist into the final image.
+## Writing the Dockerfile
 
-Additionally, if you're copying and pasting commands from installation guides, certain `systemctl` commands will need to be adapted.
+The image's filesystem becomes the VM's root disk, and systemd runs as PID 1 in the VM. During `docker build`, however, nothing is running: treat the build as you would any Dockerfile.
 
-If a guide gave you `systemctl enable --now bind` for a custom DNS server, you'd simply remove the `--now` flag. The meaning of `--now` is to instruct the build container to start a systemd service immediately - that's not possible or desirable during a build.
+- Enable services with `systemctl enable NAME`, not `systemctl enable --now NAME`. Nothing can be started during the build.
+- Steps that need a running system (a started service, the VM's network or hostname) belong in userdata or a oneshot systemd unit that runs at boot.
+- Leave `CMD` and `ENTRYPOINT` alone; they are not used.
+- Keep `/boot/vmlinux` from the base image. DicerVM boots the kernel it finds there unless the config sets `kernel_image` or `kernel_file`.
 
-In short, if you are trying to extend a DicerVM image, treat it as if it were a Docker container, and only run commands that you know work in a regular Dockerfile.
-
-For anything that does not run or work within a Dockerfile, either use userdata to run the steps on first boot, or add a one-shot systemd unit file that will run your custom steps on first boot.
-
-## Build a custom image
-
-First, refer to the image you want to customise - whether it's for aarch64 or x86_64.
-
-Then create a Dockerfile with a `FROM` line specifying the base image you want to use. For example:
+Start from the image for your host's architecture:
 
 ```Dockerfile
 FROM ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest
+
+RUN apt-get update && apt-get install -y nginx && rm -rf /var/lib/apt/lists/*
+RUN systemctl enable nginx
+COPY ./my-website /var/www/html
 ```
 
-If you wanted to install Nginx and have it start automatically, with a website you've created, you could add the following lines to your Dockerfile.
+To preinstall Docker with the default user in the `docker` group:
 
-Nginx will run in systemd, we should not try to change the CMD instruction.
-
-```diff
-+RUN apt-get update && apt-get install -y nginx
-+RUN systemctl enable nginx
-+COPY ./my-website /var/www/html
+```Dockerfile
+RUN curl -fsSL https://get.docker.com | sh && usermod -aG docker ubuntu
 ```
 
-Then build and publish the image to your own registry:
+## Publishing and using the image
+
+Build and push it to a registry:
 
 ```bash
-docker build -t docker.io/alexellis2/dicer-nginx:6.1.90-x86_64 .
-docker push docker.io/alexellis2/dicer-nginx:6.1.90-x86_64
+docker build -t ghcr.io/example/dicer-nginx:6.1-x86_64 .
+docker push ghcr.io/example/dicer-nginx:6.1-x86_64
 ```
 
-Then edit your DicerVM YAML and replace the `image:` with `docker.io/alexellis2/dicer-nginx:6.1.90-x86_64`.
-
-If you wanted Docker to be pre-installed into all your VMs, with the default user already set up for access, you could write:
-
-```diff
-+RUN curl -sLS https://get.docker.com | sh
-+RUN usermod -aG docker ubuntu
-```
-
-If you want to run a local registry, without TLS authentication enabled, you can do so with the following within your YAML file:
+Then set it in the daemon's config, for all host groups or for one:
 
 ```yaml
 config:
-  insecure_registry: true
+  image: ghcr.io/example/dicer-nginx:6.1-x86_64
+  host_groups:
+  - name: web
+    image: ghcr.io/example/dicer-nginx:6.1-x86_64
 ```
 
-Then if you want to run a temporary [Docker registry](https://hub.docker.com/_/registry) on another machine on your network:
+The daemon pulls the image into containerd (namespace `dicer`) and unpacks it into the devmapper snapshotter when the host group is prepared at start-up. An image that is already unpacked is not pulled again, so push a new tag for each change, or remove the old image with `sudo dicer image remove REF` before restarting the daemon.
+
+The daemon pulls anonymously over HTTPS. Registries that need credentials or plain HTTP are not supported; the `insecure_registry` config key is accepted but has no effect.
+
+## Rebuilding the base images
+
+The base images are built from the DicerVM repository; see `images/README.md` there:
 
 ```bash
-docker run -d -p 5000:5000 --restart always \
-  --name registry registry:3
+docker build -t dicer-kernel:6.1-x86_64 images/kernel
+docker build -f images/dicer-systemd/Dockerfile \
+  --build-arg KERNEL_IMAGE=dicer-kernel:6.1-x86_64 \
+  -t dicer-systemd:6.1-x86_64-latest .
 ```
+
+The root filesystem build uses the repository root as its context because it compiles `dicer-agent`. See [Images for microVMs](/docs/reference/images).

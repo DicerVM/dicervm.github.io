@@ -1,48 +1,45 @@
-<!-- TODO: rewrite for DicerVM -->
-
 # Copy files to and from a VM
 
-You can copy files to and from a VM using the following methods:
+Files can be copied in two ways:
 
-* SSH - sftp, scp, rsync, restic
-* DicerVM's native mechanism - `dicer vm cp` powered by the `dicer-agent` service
+- `dicer cp` (or `dicer vm cp`), through the REST API and the guest agent. It works wherever the client can reach the API, with no SSH server or network route to the VM.
+- SSH tools such as `scp` and `rsync`, which need the VM's SSH server and a route to it. See [SSH access to VMs](/docs/reference/ssh).
 
-The first approach is fairly standard, but requires SSH to be started, and installed. Any client must have a route and direct access to the VM via the LAN or over some form of VPN/overlay network.
+## dicer cp
 
-The second approach can be run from anywhere, so long as the client has access to DicerVM's REST API, making it more powerful and easier to use.
-
-## Copy files or directories between a client and a VM
-
-The copy command enables bidirectional file transfer between the host and guest VMs without the need of mounting any folders to VMs.
-
-For example, to copy a file named `local-file.txt` from the host to a VM named `vm-1` use the command:
+One side is `HOST:path`, where HOST is the VM's hostname or name; the other is a local path.
 
 ```bash
-dicer vm cp example.txt vm-1:~/example.txt
+# Upload a file
+dicer cp ./example.txt vm-1:~/example.txt
+
+# Download a file
+dicer cp vm-1:/home/ubuntu/example.txt .
+
+# Directories
+dicer cp -r ./project vm-1:~/project
+dicer cp -r vm-1:/etc ./vm-etc
 ```
 
-To copy a file from the instance named `vm-1` run:
+Placement follows `cp`:
+
+- A file copied to an existing directory, or to a path ending in `/`, lands inside it under its own name. The same goes for a directory copied to an existing directory.
+- A source ending in `/.` copies the directory's contents.
+- `~` is the home of the guest's default user.
+
+Uploads detect directories by themselves. Downloads accept a file or a directory unless `--mode` is given.
+
+## Options
+
+- `--mode binary|tar`: `binary` copies one file, `tar` a directory as a tar stream. `-r` is the same as `--mode tar`.
+- `--uid`, `--gid`: owner of the files written in the VM. Files are owned by the guest's default user otherwise.
+- `--permissions MODE`: octal mode of the written file, for example `0755`. It also sets the mode of a downloaded file.
+- `--exclude GLOB`: skip matching paths in directory copies (repeatable).
 
 ```bash
-dicer vm cp vm-1:/home/ubuntu/example.txt .
+dicer cp --permissions 0755 ./script.sh vm-1:/usr/local/bin/script.sh --uid 0 --gid 0
 ```
 
-It is also possible to copy an entire directory between host and a VM:
+## Through the API
 
-```bash
-# Copy a directory from local machine to VM
-dicer vm cp /etc vm-1:/tmp/etc
-
-# Copy a directory from VM to local machine
-dicer vm cp vm-1:/etc /tmp/etc
-```
-
-DicerVM supports two copy modes. The default tar mode supports directories and preserves file structure using compression for efficient transfer. Binary mode provides file-by-file transfer and supports custom permissions setting, making it ideal for single files with specific permission requirements:
-
-```bash
-# Use tar mode explicitly (default)
-dicer vm cp --mode tar vm-1:/home/ubuntu/documents ./documents
-
-# Use binary mode with custom permissions
-dicer vm cp --mode binary --permissions 0755 ./script.sh vm-1:/usr/local/bin/script.sh
-```
+`dicer cp` uses `GET` and `POST /vm/{hostname}/cp`. The SDKs wrap the same endpoint. See the [REST API reference](/docs/reference/api#copy-files).
