@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 196 64" width="196" height="64">
+  <path d="M32 6 54.5 19 32 32 9.5 19Z" fill="#5eead4"/>
+  <path d="M9.5 19 32 32v26L9.5 45Z" fill="#14b8a6"/>
+  <path d="M32 32 54.5 19v26L32 58Z" fill="#0f766e"/>
+  <circle r="1" fill="#134e4a" transform="matrix(2.6 1.5 -2.6 1.5 32 19)"/>
+  <g fill="#f0fdfa">
+    <circle r="1" transform="matrix(1.9 1.1 0 2.2 15.6 29.6)"/>
+    <circle r="1" transform="matrix(1.9 1.1 0 2.2 25.9 47.4)"/>
+    <circle r="1" transform="matrix(1.9 -1.1 0 2.2 49.3 28)"/>
+    <circle r="1" transform="matrix(1.9 -1.1 0 2.2 43.25 38.5)"/>
+    <circle r="1" transform="matrix(1.9 -1.1 0 2.2 37.2 49)"/>
+  </g>
+  <text x="68" y="43" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="32" font-weight="700" letter-spacing="-0.5" fill="#0f172a">Dicer<tspan fill="#0d9488">VM</tspan></text>
+</svg>

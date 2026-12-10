@@ -1,0 +1,184 @@
+/* DicerVM theme: teal accent with an indigo secondary on neutral greys. */
+
+:root {
+  --dv-teal-1: #0f766e;
+  --dv-teal-2: #0d9488;
+  --dv-teal-3: #14b8a6;
+  --dv-teal-soft: rgba(13, 148, 136, 0.12);
+  --dv-indigo: #4f46e5;
+  --dv-indigo-soft: rgba(79, 70, 229, 0.1);
+
+  --vp-c-gray-1: #d4d4d8;
+  --vp-c-gray-2: #e4e4e7;
+  --vp-c-gray-3: #f0f0f2;
+  --vp-c-gray-soft: rgba(113, 113, 122, 0.14);
+
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #f6f7f8;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #f3f4f5;
+
+  --vp-c-text-1: #18181b;
+  --vp-c-text-2: #52525b;
+  --vp-c-text-3: #71717a;
+
+  --vp-c-brand-1: var(--dv-teal-1);
+  --vp-c-brand-2: var(--dv-teal-2);
+  --vp-c-brand-3: var(--dv-teal-2);
+  --vp-c-brand-soft: var(--dv-teal-soft);
+
+  --vp-c-tip-1: var(--vp-c-brand-1);
+  --vp-c-tip-2: var(--vp-c-brand-2);
+  --vp-c-tip-3: var(--vp-c-brand-3);
+  --vp-c-tip-soft: var(--vp-c-brand-soft);
+
+  --vp-c-note-1: var(--dv-indigo);
+  --vp-c-note-soft: var(--dv-indigo-soft);
+
+  --vp-button-brand-bg: var(--dv-teal-1);
+  --vp-button-brand-hover-bg: #115e59;
+  --vp-button-brand-active-bg: #134e4a;
+
+  --vp-home-hero-name-color: var(--vp-c-text-1);
+
+  --vp-font-family-mono: ui-monospace, 'JetBrains Mono', 'SF Mono', 'Cascadia Code', Menlo, Consolas,
+    'Liberation Mono', monospace;
+
+  --dv-term-bg: #16181d;
+  --dv-term-bar: #22252c;
+  --dv-term-fg: #e4e4e7;
+  --dv-term-muted: #8b919c;
+  --dv-term-prompt: #5eead4;
+  --dv-term-accent: #a5b4fc;
+  --dv-term-border: #2c3039;
+}
+
+.dark {
+  --dv-teal-soft: rgba(45, 212, 191, 0.14);
+  --dv-indigo: #a5b4fc;
+  --dv-indigo-soft: rgba(129, 140, 248, 0.14);
+
+  --vp-c-gray-1: #4b4b52;
+  --vp-c-gray-2: #3a3a40;
+  --vp-c-gray-3: #2c2c31;
+
+  --vp-c-bg: #121315;
+  --vp-c-bg-alt: #0d0e10;
+  --vp-c-bg-elv: #1a1b1e;
+  --vp-c-bg-soft: #1a1b1e;
+
+  --vp-c-text-1: #ececee;
+  --vp-c-text-2: #a8a8b0;
+  --vp-c-text-3: #7c7c85;
+
+  --vp-c-brand-1: #5eead4;
+  --vp-c-brand-2: #2dd4bf;
+  --vp-c-brand-3: #0f766e;
+  --vp-c-brand-soft: var(--dv-teal-soft);
+
+  --vp-button-brand-bg: #0f766e;
+  --vp-button-brand-hover-bg: #0d9488;
+  --vp-button-brand-active-bg: #115e59;
+  --vp-button-brand-text: #ffffff;
+  --vp-button-brand-hover-text: #ffffff;
+
+  --dv-term-bg: #0b0c0e;
+  --dv-term-bar: #17191d;
+  --dv-term-border: #26292f;
+}
+
+.VPNavBar .VPNavBarTitle .logo {
+  height: 26px;
+}
+
+/* ---------------------------------------------------------------------------
+   Terminal windows in docs pages. Ported from docs.slicervm.com
+   docs/stylesheets/extra.css (MIT, Copyright (c) 2025 OpenFaaS Ltd), recoloured.
+   ------------------------------------------------------------------------- */
+
+.vp-doc .terminal {
+  margin: 16px 0;
+  border: 1px solid var(--dv-term-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--dv-term-bg);
+}
+
+.vp-doc .terminal-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--dv-term-bar);
+  color: var(--dv-term-muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.vp-doc .terminal-bar span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #4a4f59;
+}
+
+.vp-doc .terminal-bar em {
+  margin-left: 8px;
+  font-style: normal;
+  font-family: var(--vp-font-family-mono);
+}
+
+.vp-doc .terminal pre {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--dv-term-fg);
+  background: transparent;
+  font-family: var(--vp-font-family-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-x: auto;
+}
+
+.vp-doc .terminal .prompt {
+  color: var(--dv-term-prompt);
+}
+
+.vp-doc .terminal .muted {
+  color: var(--dv-term-muted);
+}
+
+/* Prompt card for things to ask a coding agent (same origin as above). */
+.vp-doc .agent-prompt {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--vp-c-brand-1);
+  border-radius: 6px;
+  background: var(--vp-c-bg-soft);
+  line-height: 1.6;
+}
+
+.vp-doc .agent-prompt::before {
+  content: 'Ask your agent';
+  display: block;
+  margin-bottom: 4px;
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.vp-doc .agent-prompt p {
+  margin: 0;
+}
+
+/* Home layout: the landing page renders its own sections full width. */
+.VPHome .vp-doc.container,
+.VPHome .VPContent .container {
+  max-width: none;
+  padding: 0;
+}
+
+.VPHome {
+  padding-bottom: 0 !important;
+}

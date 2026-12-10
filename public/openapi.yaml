@@ -1,0 +1,2325 @@
+openapi: 3.0.3
+info:
+  title: DicerVM API
+  version: "0.1.71"
+  description: |
+    REST API for DicerVM VM management, compatible with the SlicerVM API and SDKs.
+servers:
+  - url: http://localhost:8080
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required: [error]
+
+    SlicerInfo:
+      type: object
+      properties:
+        version:
+          type: string
+        git_commit:
+          type: string
+
+    SlicerHostGroup:
+      type: object
+      properties:
+        name:
+          type: string
+        count:
+          type: integer
+        ram_bytes:
+          type: integer
+          format: int64
+        cpus:
+          type: integer
+        gpu_count:
+          type: integer
+        arch:
+          type: string
+
+    NodeResponse:
+      type: object
+      properties:
+        hostname:
+          type: string
+        hostgroup:
+          type: string
+        ip:
+          type: string
+        ram_bytes:
+          type: integer
+          format: int64
+        cpus:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        tags:
+          type: array
+          items:
+            type: string
+        arch:
+          type: string
+        status:
+          type: string
+          description: "Running or Paused"
+
+    SlicerSnapshot:
+      type: object
+      properties:
+        hostname:
+          type: string
+        arch:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        uptime:
+          type: string
+        totalCpus:
+          type: integer
+        totalMemory:
+          type: integer
+          format: uint64
+        memoryUsed:
+          type: integer
+          format: uint64
+        memoryAvailable:
+          type: integer
+          format: uint64
+        memoryUsedPercent:
+          type: number
+          format: float
+        loadAvg1:
+          type: number
+          format: float
+        loadAvg5:
+          type: number
+          format: float
+        loadAvg15:
+          type: number
+          format: float
+        diskReadTotal:
+          type: number
+          format: float
+        diskWriteTotal:
+          type: number
+          format: float
+        networkReadTotal:
+          type: number
+          format: float
+        networkWriteTotal:
+          type: number
+          format: float
+        diskIOInflight:
+          type: integer
+          format: int64
+        openConnections:
+          type: integer
+          format: int64
+        openFiles:
+          type: integer
+          format: int64
+        entropy:
+          type: integer
+          format: int64
+        diskSpaceTotal:
+          type: integer
+          format: uint64
+        diskSpaceUsed:
+          type: integer
+          format: uint64
+        diskSpaceFree:
+          type: integer
+          format: uint64
+        diskSpaceUsedPercent:
+          type: number
+          format: float
+
+    NodeStatResponse:
+      allOf:
+        - $ref: '#/components/schemas/NodeResponse'
+        - type: object
+          properties:
+            snapshot:
+              $ref: '#/components/schemas/SlicerSnapshot'
+            error:
+              type: string
+
+    Secret:
+      type: object
+      properties:
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+        permissions:
+          type: string
+        uid:
+          type: integer
+          format: uint32
+        gid:
+          type: integer
+          format: uint32
+        mod_time:
+          type: string
+          format: date-time
+      required: [name, size, permissions, uid, gid, mod_time]
+
+    CreateSecretRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        permissions:
+          type: string
+        uid:
+          type: integer
+          format: uint32
+        gid:
+          type: integer
+          format: uint32
+        data:
+          type: string
+          description: Base64-encoded secret content
+      required: [name, data]
+
+    UpdateSecretRequest:
+      type: object
+      properties:
+        permissions:
+          type: string
+        uid:
+          type: integer
+          format: uint32
+        gid:
+          type: integer
+          format: uint32
+        data:
+          type: string
+          description: Base64-encoded secret content
+
+    SlicerCreateNodeRequest:
+      type: object
+      description: Combined from LaunchParams and SDK request.
+      properties:
+        hostname:
+          type: string
+        ip:
+          type: string
+        ram_bytes:
+          type: integer
+          format: int64
+        cpus:
+          type: integer
+        gpu_count:
+          type: integer
+        persistent:
+          type: boolean
+        disk_image:
+          type: string
+          deprecated: true
+          description: Rejected via the API; the disk image is always <hostname>.img.
+        import_user:
+          type: string
+        ssh_keys:
+          type: array
+          items:
+            type: string
+        protected:
+          type: boolean
+        userdata:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        secrets:
+          type: array
+          items:
+            type: string
+        pci_devices:
+          type: array
+          items:
+            type: string
+
+    SlicerCreateNodeResponse:
+      type: object
+      properties:
+        hostname:
+          type: string
+        hostgroup:
+          type: string
+        ip:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        arch:
+          type: string
+
+    SlicerDeleteResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        disk_removed:
+          type: string
+        error:
+          type: string
+
+    SlicerLogsResponse:
+      type: object
+      properties:
+        hostname:
+          type: string
+        lines:
+          type: integer
+        content:
+          type: string
+
+    SlicerExecRequestQuery:
+      type: object
+      description: Query parameters used by /vm/{hostname}/exec
+      properties:
+        cmd:
+          type: string
+        args:
+          type: array
+          items:
+            type: string
+        uid:
+          type: integer
+          format: uint32
+        gid:
+          type: integer
+          format: uint32
+        stdin:
+          type: boolean
+        stdout:
+          type: boolean
+        stderr:
+          type: boolean
+        shell:
+          type: string
+        cwd:
+          type: string
+        permissions:
+          type: string
+        buffered:
+          type: boolean
+          description: Return a single buffered response instead of streaming NDJSON.
+        background:
+          type: boolean
+          description: >-
+            Launch the process detached with a per-process ring buffer. The
+            server returns 201 Created with an `exec_id` that can be used with
+            the other `/vm/{hostname}/exec/{exec_id}/...` endpoints. Stdin and
+            `buffered=true` are rejected in this mode.
+        ring_bytes:
+          type: integer
+          format: int64
+          description: >-
+            Per-process ring buffer cap in bytes when `background=true`. Zero
+            (or omitted) means the server default of 1 MiB. Server rejects
+            values larger than the agent-wide budget.
+
+    SlicerExecWriteResult:
+      type: object
+      properties:
+        type:
+          type: string
+          description: >-
+            Frame type. Foreground /exec emits `started`, `stdout`, `stderr`,
+            `exit`. Background-exec log streams additionally emit `gap`
+            frames when the ring buffer has evicted history since the reader
+            last saw it.
+        pid:
+          type: integer
+        data:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        signal:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        stdout:
+          type: string
+        stderr:
+          type: string
+        exit_code:
+          type: integer
+        error:
+          type: string
+        id:
+          type: integer
+          format: uint64
+          description: >-
+            Monotonic per-exec frame id. Set only on background-exec log
+            frames; absent on foreground /exec streams.
+        dropped_bytes:
+          type: integer
+          format: int64
+          description: >-
+            On `type=gap` frames: bytes evicted since the previous reader
+            cursor.
+        dropped_frames:
+          type: integer
+          description: >-
+            On `type=gap` frames: frame count evicted since the previous
+            reader cursor.
+        message:
+          type: string
+          description: On `type=gap` frames, a human-readable reason.
+
+    ExecBackgroundResponse:
+      type: object
+      description: >-
+        Response to POST /vm/{hostname}/exec?background=true. The exec_id is
+        an opaque server-chosen string — use it with the other
+        /vm/{hostname}/exec/{exec_id}/... endpoints.
+      properties:
+        exec_id:
+          type: string
+        pid:
+          type: integer
+        started_at:
+          type: string
+          format: date-time
+        ring_bytes:
+          type: integer
+          format: int64
+
+    ExecBackgroundInfo:
+      type: object
+      description: Snapshot of a single background-exec registry entry.
+      properties:
+        exec_id:
+          type: string
+        pid:
+          type: integer
+        command:
+          type: string
+        args:
+          type: array
+          items:
+            type: string
+        cwd:
+          type: string
+        uid:
+          type: integer
+          format: uint32
+        started_at:
+          type: string
+          format: date-time
+        running:
+          type: boolean
+        exit_code:
+          type: integer
+          nullable: true
+        signal:
+          type: string
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        bytes_written:
+          type: integer
+          format: int64
+        bytes_dropped:
+          type: integer
+          format: int64
+        next_id:
+          type: integer
+          format: uint64
+        ring_bytes:
+          type: integer
+          format: int64
+
+    ExecBackgroundKillRequest:
+      type: object
+      properties:
+        signal:
+          type: string
+          description: Signal name (TERM, KILL, INT, HUP, QUIT, USR1, USR2). Default TERM.
+        grace_ms:
+          type: integer
+          description: >-
+            Grace period (ms) before SIGTERM is escalated to SIGKILL. Default
+            5000. Ignored for non-TERM signals.
+
+    ExecBackgroundKillResponse:
+      type: object
+      properties:
+        exec_id:
+          type: string
+        pid:
+          type: integer
+        running:
+          type: boolean
+        signal_sent:
+          type: string
+
+    ExecBackgroundWaitExitResponse:
+      type: object
+      description: >-
+        Response from GET /vm/{hostname}/exec/{exec_id}/wait-exit. If
+        `timed_out=true` the process was still running when the timeout
+        elapsed; the caller may poll again.
+      properties:
+        exec_id:
+          type: string
+        running:
+          type: boolean
+        exit_code:
+          type: integer
+          nullable: true
+        signal:
+          type: string
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        timed_out:
+          type: boolean
+
+    ExecBackgroundDeleteResponse:
+      type: object
+      properties:
+        exec_id:
+          type: string
+        reaped:
+          type: boolean
+
+    SlicerExecResult:
+      type: object
+      properties:
+        stdout:
+          type: string
+        stderr:
+          type: string
+        exit_code:
+          type: integer
+        error:
+          type: string
+
+    SlicerExecResult:
+      type: object
+      properties:
+        stdout:
+          type: string
+        stderr:
+          type: string
+        exit_code:
+          type: integer
+        error:
+          type: string
+
+    SlicerAgentHealthResponse:
+      type: object
+      properties:
+        hostname:
+          type: string
+        agent_uptime:
+          type: integer
+          format: int64
+        agent_version:
+          type: string
+        system_uptime:
+          type: integer
+          format: int64
+        userdata_ran:
+          type: boolean
+
+    # ---------------------------------------------------------------------
+    # Slicer egress proxy admin: clients, upstream-credential secrets,
+    # and per-client allow rules. The proxy injects a bound secret onto
+    # the inner request when an allow rule matches, so real upstream
+    # credentials never need to enter a guest VM.
+    # ---------------------------------------------------------------------
+
+    ProxyClient:
+      type: object
+      description: A proxy access token holder. Each rule is keyed by a client name.
+      properties:
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+      required: [name, created_at]
+
+    CreateProxyClientRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        token:
+          type: string
+          description: Optional. When set, registers this literal as the client's token. When omitted, the proxy mints a high-entropy `spt_…` token and returns it once.
+      required: [name]
+
+    ProxyClientCreated:
+      type: object
+      description: Returned only by client create. The token is shown once and never returned by any other endpoint.
+      properties:
+        name:
+          type: string
+        token:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+      required: [name, token, created_at]
+
+    ProxySecret:
+      type: object
+      description: An upstream credential. The `value` is never returned by list/get endpoints.
+      properties:
+        name:
+          type: string
+        host:
+          type: string
+        type:
+          type: string
+          description: Credential type. Empty is treated as `bearer` for backwards-compat.
+          enum: [bearer, basic]
+        created_at:
+          type: string
+          format: date-time
+      required: [name, host, created_at]
+
+    CreateProxySecretRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        host:
+          type: string
+        type:
+          type: string
+          description: Credential type. Default `bearer`.
+          enum: [bearer, basic]
+        value:
+          type: string
+          description: For `bearer`, the raw token. For `basic`, the value must be in `user:pass` form (the proxy base64-encodes it on the inner request).
+      required: [name, host, value]
+
+    ProxyAllowRule:
+      type: object
+      properties:
+        host:
+          type: string
+          description: Exact host (`api.github.com`), suffix-wildcard (`*.github.com`), or `*` for any.
+        secret:
+          type: string
+          description: Secret name to inject when this rule matches. Omit for pass-through allow.
+        methods:
+          type: array
+          items: { type: string }
+          description: |
+            Optional HTTP-method filter. When set, the rule only matches
+            requests whose method is in the list (case-insensitive).
+            Omitted or empty = any method.
+        paths:
+          type: array
+          items: { type: string }
+          description: |
+            Optional path filter. Each entry is an exact path
+            (`/system/info`), `*` (any), or a suffix glob `<prefix>/*`
+            matching anything strictly under the prefix. Omitted or
+            empty = any path.
+        passthrough:
+          type: boolean
+          description: |
+            When true the proxy splices TCP both ways at CONNECT time
+            without terminating TLS — no MITM, no inner-request
+            inspection. The guest does **not** need to trust the proxy
+            CA on a passthrough host, so cert-pinned clients work
+            unchanged. The cost is no method/path/status visibility;
+            the audit log carries host, port, byte counts, and
+            duration. Mutually exclusive with `secret`, `methods`,
+            and `paths`.
+        expires:
+          type: string
+          format: date-time
+          description: Optional rule expiry; expired rules are skipped on lookup and GC'd.
+      required: [host]
+
+    AddProxyAllowRequest:
+      type: object
+      properties:
+        client:
+          type: string
+        host:
+          type: string
+        secret:
+          type: string
+        methods:
+          type: array
+          items: { type: string }
+          description: Optional HTTP-method filter (see `ProxyAllowRule.methods`).
+        paths:
+          type: array
+          items: { type: string }
+          description: Optional path filter (see `ProxyAllowRule.paths`).
+        passthrough:
+          type: boolean
+          description: |
+            When true the proxy splices TCP without TLS termination
+            (see `ProxyAllowRule.passthrough`). Mutually exclusive
+            with `secret`, `methods`, `paths`; the server returns
+            400 if combined.
+        ttl_seconds:
+          type: integer
+          description: Optional TTL applied at create time. 0 (or omitted) = never expires.
+      required: [client, host]
+
+paths:
+  /info:
+    get:
+      summary: Get server version info
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Server version information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SlicerInfo'
+        "401":
+          description: Missing or invalid auth
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /healthz:
+    get:
+      summary: Server liveness check
+      responses:
+        "200":
+          description: OK
+          content:
+            text/plain:
+              schema: { type: string, example: "OK" }
+    head:
+      summary: Server liveness check (HEAD)
+      responses:
+        "200":
+          description: OK
+
+  /hostgroup:
+    get:
+      summary: List host groups
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Host groups
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SlicerHostGroup'
+        "401":
+          description: Missing or invalid auth
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /hostgroup/{name}/nodes:
+    get:
+      summary: List nodes in a host group
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+        - in: query
+          name: tag
+          required: false
+          schema: { type: string }
+          description: Exact tag match filter. Only one of `tag` and `tag_prefix` may be set.
+        - in: query
+          name: tag_prefix
+          required: false
+          schema: { type: string }
+          description: Tag prefix filter. Only one of `tag` and `tag_prefix` may be set.
+      responses:
+        "200":
+          description: Nodes in host group
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NodeResponse' }
+        "401":
+          description: Missing or invalid auth
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+    post:
+      summary: Create a node in a host group
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+        - in: query
+          name: wait
+          required: false
+          schema:
+            type: string
+            enum: [agent, userdata]
+          description: Wait on server side for VM readiness before returning. `agent` waits for the guest agent to report.
+            `userdata` waits for both agent readiness and userdata completion.
+        - in: query
+          name: timeout
+          required: false
+          schema:
+            type: string
+          description: Maximum time to wait for the selected readiness signal (Go duration format, e.g. `30s`, `2m`). Defaults to `5m` when `wait` is set.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SlicerCreateNodeRequest' }
+      responses:
+        "200":
+          description: Node created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlicerCreateNodeResponse' }
+        "201":
+          description: Node created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlicerCreateNodeResponse' }
+        "400":
+          description: Invalid input or limits exceeded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "403":
+          description: Trial mode or protected constraints
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: Host group not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "408":
+          description: Wait timed out before readiness; VM is cleaned up before the error is returned
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /hostgroup/{name}/nodes/{node}:
+    delete:
+      summary: Delete a node
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+        - in: path
+          name: node
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Node deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlicerDeleteResponse' }
+        "403":
+          description: Protected node cannot be deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: Node not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /nodes:
+    get:
+      summary: List all nodes
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: query
+          name: tag
+          required: false
+          schema: { type: string }
+          description: Exact tag match filter. Only one of `tag` and `tag_prefix` may be set.
+        - in: query
+          name: tag_prefix
+          required: false
+          schema: { type: string }
+          description: Tag prefix filter. Only one of `tag` and `tag_prefix` may be set.
+      responses:
+        "200":
+          description: Nodes list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NodeResponse' }
+        "401":
+          description: Missing or invalid auth
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /nodes/stats:
+    get:
+      summary: List stats for all nodes
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: VM stats for all nodes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NodeStatResponse' }
+        "401":
+          description: Missing or invalid auth
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /node/{hostname}/stats:
+    get:
+      summary: Get stats for a single node
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: VM stats for node
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NodeStatResponse' }
+        "400":
+          description: Invalid hostname
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: Node not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /secrets:
+    get:
+      summary: List secrets (metadata only)
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: List of secrets
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Secret' }
+        "500":
+          description: Secrets directory error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+    post:
+      summary: Create secret
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSecretRequest' }
+      responses:
+        "201":
+          description: Secret created
+        "400":
+          description: Invalid input or base64
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: Secret already exists
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /secrets/{name}:
+    patch:
+      summary: Update secret metadata and/or content
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateSecretRequest' }
+      responses:
+        "200":
+          description: Secret updated
+        "400":
+          description: Invalid input or base64
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: Secret not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+    delete:
+      summary: Delete secret
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Secret deleted
+        "404":
+          description: Secret not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/logs:
+    get:
+      summary: Get VM logs
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: query
+          name: lines
+          schema:
+            type: integer
+          description: Number of lines to return. 0 = full file.
+      responses:
+        "200":
+          description: Logs response
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlicerLogsResponse' }
+        "400":
+          description: Invalid hostname or query
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: VM or log file not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Read failure
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/health:
+    get:
+      summary: Get agent health (JSON)
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Agent health
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlicerAgentHealthResponse' }
+        "400":
+          description: No agent vsock path
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    head:
+      summary: Get agent health (no body)
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Agent health OK (no response body)
+
+  /vm/{hostname}/shutdown:
+    post:
+      summary: Shutdown or reboot VM
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: query
+          name: action
+          schema:
+            type: string
+            enum: [shutdown, reboot]
+          description: Defaults to reboot unless hypervisor is cloud-hypervisor.
+      responses:
+        "200":
+          description: Shutdown initiated
+          content:
+            text/plain:
+              schema:
+                type: string
+        "400":
+          description: Invalid action or request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/pause:
+    post:
+      summary: Pause VM
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Pause initiated
+          content:
+            text/plain:
+              schema: { type: string }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/resume:
+    post:
+      summary: Resume VM
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Resume initiated
+          content:
+            text/plain:
+              schema: { type: string }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/suspend:
+    post:
+      summary: Suspend a VM to disk
+      description: |
+        Takes a Firecracker snapshot of the VM's memory and disk state, then
+        shuts down the underlying VM process. Memory is released. Pair with
+        `/restore` to bring the VM back up. Supported on Slicer-for-Mac,
+        and on Linux when the Slicer daemon is using the Firecracker hypervisor.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Suspend initiated
+          content:
+            text/plain:
+              schema: { type: string }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "501":
+          description: Not implemented on this platform
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/restore:
+    post:
+      summary: Restore a VM from its snapshot
+      description: |
+        Restores a previously-suspended VM from its Firecracker snapshot.
+        Memory and disk state come back intact. Supported on Slicer-for-Mac,
+        and on Linux when the Slicer daemon is using the Firecracker hypervisor.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Restore initiated
+          content:
+            text/plain:
+              schema: { type: string }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "501":
+          description: Not implemented on this platform
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/relaunch:
+    post:
+      summary: Relaunch an API-launched VM using its existing disk image
+      description: |
+        Bring a previously-created API-launched VM back up without going
+        through a fresh POST /hostgroup/{name}/nodes. The disk image is
+        reused so the sandbox identity is preserved. Available on both
+        Slicer-for-Mac and the Linux daemon.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: VM relaunched
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlicerCreateNodeResponse' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: VM is already running
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "500":
+          description: Internal error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/exec:
+    get:
+      summary: List background execs tracked on the VM
+      description: >-
+        Returns every background exec currently in the agent-side registry,
+        including running and exited-but-not-yet-reaped entries. Filtering
+        is client-side.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: List of tracked background execs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ExecBackgroundInfo' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    post:
+      summary: Execute a command in the VM (streaming NDJSON or detached)
+      description: >-
+        When `background=true` the process is launched detached with a
+        per-process ring buffer and the server returns 201 with an
+        `exec_id`; subsequent interaction happens through the
+        `/vm/{hostname}/exec/{exec_id}/...` endpoints. Otherwise the
+        response streams NDJSON frames until the child exits.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: query
+          name: cmd
+          required: true
+          schema: { type: string }
+        - in: query
+          name: args
+          schema:
+            type: array
+            items: { type: string }
+          style: form
+          explode: true
+        - in: query
+          name: uid
+          schema: { type: integer, format: uint32 }
+        - in: query
+          name: gid
+          schema: { type: integer, format: uint32 }
+        - in: query
+          name: stdin
+          schema: { type: boolean }
+        - in: query
+          name: stdout
+          schema: { type: boolean }
+        - in: query
+          name: stderr
+          schema: { type: boolean }
+        - in: query
+          name: shell
+          schema: { type: string }
+        - in: query
+          name: cwd
+          schema: { type: string }
+        - in: query
+          name: permissions
+          schema: { type: string }
+        - in: query
+          name: buffered
+          schema: { type: boolean }
+        - in: query
+          name: background
+          schema: { type: boolean }
+          description: >-
+            Launch detached and return 201 with an exec_id. Incompatible
+            with stdin=true and buffered=true.
+        - in: query
+          name: ring_bytes
+          schema: { type: integer, format: int64 }
+          description: Ring buffer cap in bytes when background=true (default 1 MiB).
+      requestBody:
+        description: Optional raw stdin stream when stdin=true.
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Stream of JSON lines with exec output (default). When `buffered=true`, returns one JSON object.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlicerExecResult' }
+            application/x-ndjson:
+              schema: { $ref: '#/components/schemas/SlicerExecWriteResult' }
+        "201":
+          description: Background exec launched. Returned only when `background=true`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecBackgroundResponse' }
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: VM paused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "503":
+          description: Agent-wide ring buffer budget exhausted (background mode).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/exec/{exec_id}:
+    parameters:
+      - in: path
+        name: hostname
+        required: true
+        schema: { type: string }
+      - in: path
+        name: exec_id
+        required: true
+        schema: { type: string }
+    get:
+      summary: Fetch status of a background exec
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Info snapshot.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecBackgroundInfo' }
+        "410":
+          description: Exec was reaped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    delete:
+      summary: Reap a background exec
+      description: >-
+        Frees the ring buffer and removes the registry entry. Does NOT kill
+        a running process — pair with POST .../kill for stop-and-clean-up.
+        After reap, subsequent info/logs/kill/wait-exit calls return 410
+        Gone.
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Reaped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecBackgroundDeleteResponse' }
+        "410":
+          description: Already reaped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/exec/{exec_id}/logs:
+    get:
+      summary: Stream or replay a background exec's log ring
+      description: >-
+        Replays everything currently in the ring by default. With
+        `follow=true` the response stays open and streams live frames until
+        the child exits or the client disconnects. With `from_id` the
+        replay starts at that frame id; if the id has been evicted the
+        server emits a `type=gap` frame and continues from the oldest
+        available.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: path
+          name: exec_id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: follow
+          schema: { type: boolean }
+        - in: query
+          name: from_id
+          schema: { type: integer, format: uint64 }
+      responses:
+        "200":
+          description: NDJSON frame stream.
+          content:
+            application/x-ndjson:
+              schema: { $ref: '#/components/schemas/SlicerExecWriteResult' }
+        "410":
+          description: Exec was reaped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/exec/{exec_id}/kill:
+    post:
+      summary: Signal a background exec
+      description: >-
+        Sends a signal to the process group. If signal=TERM (default) and
+        the process is still running after grace_ms, the agent escalates to
+        SIGKILL.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: path
+          name: exec_id
+          required: true
+          schema: { type: string }
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExecBackgroundKillRequest' }
+      responses:
+        "200":
+          description: Signal sent (or no-op if already exited).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecBackgroundKillResponse' }
+        "410":
+          description: Exec was reaped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/exec/{exec_id}/wait-exit:
+    get:
+      summary: Long-poll until a background exec exits
+      description: >-
+        Blocks until the child exits or `timeout` seconds elapse. Default
+        timeout is 30s; cap is 600s. On timeout the caller may invoke again.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: path
+          name: exec_id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: timeout
+          schema: { type: integer }
+          description: Timeout in seconds (default 30, max 600).
+      responses:
+        "200":
+          description: Exit status (or `timed_out=true`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExecBackgroundWaitExitResponse' }
+        "410":
+          description: Exec was reaped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/cp:
+    get:
+      summary: Copy files from VM to host (binary/tar stream)
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: mode
+          schema: { type: string, enum: [tar, binary] }
+        - in: query
+          name: permissions
+          schema: { type: string }
+      responses:
+        "200":
+          description: File stream
+          headers:
+            X-Slicer-File-Mode:
+              description: Octal file mode of the returned file (for binary mode)
+              schema: { type: string }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: VM paused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+    post:
+      summary: Copy files from host to VM (binary/tar stream)
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: uid
+          schema: { type: integer, format: uint32 }
+        - in: query
+          name: gid
+          schema: { type: integer, format: uint32 }
+        - in: query
+          name: mode
+          schema: { type: string, enum: [tar, binary] }
+        - in: query
+          name: permissions
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: File received
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: VM paused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/fs/readdir:
+    get:
+      summary: List directory entries
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Directory entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    type:
+                      type: string
+                      enum: [file, directory, symlink]
+                    size:
+                      type: integer
+                      format: int64
+                    mtime:
+                      type: integer
+                      format: int64
+                    mode:
+                      type: string
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: Path not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: VM paused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/fs/stat:
+    get:
+      summary: Stat a path
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Path metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  type:
+                    type: string
+                    enum: [file, directory, symlink]
+                  size:
+                    type: integer
+                    format: int64
+                  mtime:
+                    type: integer
+                    format: int64
+                  mode:
+                    type: string
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: Path not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: VM paused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/fs/mkdir:
+    post:
+      summary: Create a directory
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                recursive:
+                  type: boolean
+                mode:
+                  type: string
+      responses:
+        "200":
+          description: Directory created
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: VM paused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/fs/remove:
+    delete:
+      summary: Remove a file or directory
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: recursive
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: Path removed
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: Path not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: VM paused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/fs/watch:
+    get:
+      summary: Watch filesystem changes (Server-Sent Events)
+      description: |
+        Opens a long-lived Server-Sent Events stream of filesystem changes inside
+        the VM, backed by inotify via fsnotify. Each SSE `data:` payload is a
+        JSON `WatchEvent`; each event also carries a monotonic `id:` line.
+
+        The agent emits SSE heartbeat comments (`:\n\n`) every 15 seconds while
+        idle so proxies and NAT timeouts do not drop the connection.
+
+        `Last-Event-ID` is accepted for forward compatibility and validated
+        (must be a uint64), but the current implementation does not retain
+        events across disconnects — reconnecting always starts a fresh
+        monotonic id stream. A future release may add cross-connection
+        replay; use the field now so clients do not need to change later.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: query
+          name: paths
+          description: One or more paths to watch. Repeat the parameter for multiple paths.
+          required: true
+          schema:
+            type: array
+            items: { type: string }
+          style: form
+          explode: true
+        - in: query
+          name: patterns
+          description: Optional glob patterns; matched against full path and basename.
+          schema:
+            type: array
+            items: { type: string }
+          style: form
+          explode: true
+        - in: query
+          name: events
+          description: Event types to deliver. Values — create, write, remove, rename, chmod, all. Empty defaults to all.
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [create, write, remove, rename, chmod, all]
+          style: form
+          explode: true
+        - in: query
+          name: recursive
+          description: Walk directory targets and watch all subdirectories (and newly-created ones).
+          schema: { type: boolean }
+        - in: query
+          name: one_shot
+          description: Close the stream after the first event is delivered.
+          schema: { type: boolean }
+        - in: query
+          name: debounce
+          description: Go duration (e.g. 200ms). Coalesces bursts per type+path. Default 200ms.
+          schema: { type: string }
+        - in: query
+          name: timeout
+          description: Go duration. If set, closes the stream after this duration.
+          schema: { type: string }
+        - in: query
+          name: max_events
+          description: Close the stream after this many events have been delivered.
+          schema: { type: integer }
+        - in: query
+          name: uid
+          schema: { type: integer, format: uint32 }
+        - in: header
+          name: Last-Event-ID
+          description: Last event id observed on a previous connection; accepted for forward compatibility.
+          schema: { type: string }
+      responses:
+        "200":
+          description: "SSE event stream. Each event has `id:`, `event: watch`, and a JSON `data:` payload."
+          content:
+            text/event-stream:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    format: uint64
+                  type:
+                    type: string
+                    enum: [create, write, remove, rename, chmod]
+                  path:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+                  size:
+                    type: integer
+                    format: int64
+                  isDir:
+                    type: boolean
+                  message:
+                    type: string
+        "400":
+          description: Invalid input
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: VM paused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /vm/{hostname}/shell:
+    get:
+      summary: Interactive shell (WebSocket upgrade)
+      description: WebSocket endpoint for VM shell. Optional query params for uid/gid/shell/cwd.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+        - in: query
+          name: uid
+          schema: { type: integer, format: uint32 }
+        - in: query
+          name: gid
+          schema: { type: integer, format: uint32 }
+        - in: query
+          name: shell
+          schema: { type: string }
+        - in: query
+          name: cwd
+          schema: { type: string }
+      responses:
+        "101":
+          description: Switching Protocols (WebSocket)
+        "400":
+          description: Invalid request or agent capability mismatch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "409":
+          description: VM paused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+      x-websocket: true
+
+  /vm/{hostname}/forward:
+    get:
+      summary: Forward TCP via VM agent (inlets)
+      description: |
+        Tunnel forward endpoint. The router does not restrict HTTP method; typically used
+        with CONNECT/upgrade semantics by the inlets client.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: hostname
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tunnel established or proxying
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        "404":
+          description: VM not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      responses:
+        "200":
+          description: Prometheus metrics text
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /proxy/v1/clients:
+    get:
+      summary: List slicer-proxy clients
+      description: |
+        Returns all registered proxy clients. Tokens are never returned by
+        any list endpoint; lost-token recovery is delete + create.
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: List of clients
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ProxyClient' }
+    post:
+      summary: Create a slicer-proxy client
+      description: |
+        Mints a new client. The returned token is shown once and is the
+        only way to authenticate against the data-plane CONNECT listener.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateProxyClientRequest' }
+      responses:
+        "201":
+          description: Client created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProxyClientCreated' }
+        "400":
+          description: Missing or invalid name
+          content:
+            text/plain:
+              schema: { type: string }
+        "409":
+          description: Client name or supplied token already exists
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /proxy/v1/clients/{name}:
+    get:
+      summary: List a client's allow rules in declaration order
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Client's rules
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ProxyAllowRule' }
+        "404":
+          description: Unknown client
+          content:
+            text/plain:
+              schema: { type: string }
+    delete:
+      summary: Delete a client (revokes token + drops every rule the client owned)
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Client deleted
+        "404":
+          description: Unknown client
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /proxy/v1/secrets:
+    get:
+      summary: List slicer-proxy secrets (values never returned)
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: List of secrets
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ProxySecret' }
+    post:
+      summary: Register an upstream credential
+      description: |
+        The plaintext credential is stored on the proxy and injected into
+        the inner request when an allow rule references this secret. With
+        type=bearer, value is the raw token. With type=basic, value must
+        be in user:pass form (the proxy base64-encodes it).
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateProxySecretRequest' }
+      responses:
+        "201":
+          description: Secret created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProxySecret' }
+        "400":
+          description: Missing required fields, unsupported type, or basic value not in user:pass form
+          content:
+            text/plain:
+              schema: { type: string }
+        "409":
+          description: Secret name already exists
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /proxy/v1/secrets/{name}:
+    delete:
+      summary: Delete a secret
+      description: |
+        Allow rules that reference a deleted secret stop matching until
+        the secret is recreated or the rule is rewritten — they do not
+        fall through to pass-through allow.
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Secret deleted
+        "404":
+          description: Unknown secret
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /proxy/v1/allows:
+    post:
+      summary: Add an allow rule
+      description: |
+        First-match-wins by declaration order. Rules with `secret` set
+        strip the client-supplied Authorization header and replace it
+        with a secret-derived header on the inner request. Rules without
+        `secret` are pass-through allows (audit + MITM, no header swap).
+
+        Multiple rules per host are allowed when `methods` or `paths`
+        differ — typically used to bind a privileged secret to a narrow
+        admin path (e.g. `/system/*`) and a separate pass-through rule
+        for everything else on the same host. Add the most specific
+        (narrowest) rule first.
+
+        CONNECT itself is restricted to ports 80 and 443 regardless of
+        rule shape — opening tunnels to ssh/postgres-style ports on an
+        otherwise allowed host is denied at the proxy.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddProxyAllowRequest' }
+      responses:
+        "201":
+          description: Rule added
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProxyAllowRule' }
+        "400":
+          description: Unknown client, unknown secret, or missing fields
+          content:
+            text/plain:
+              schema: { type: string }
+        "409":
+          description: An exact-duplicate rule (same host, methods and paths) already exists for this client
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /proxy/v1/allows/{client}/{host}:
+    delete:
+      summary: Remove an allow rule
+      security:
+        - BearerAuth: []
+      parameters:
+        - in: path
+          name: client
+          required: true
+          schema: { type: string }
+        - in: path
+          name: host
+          required: true
+          description: URL-escaped upstream host (e.g. `api.github.com`).
+          schema: { type: string }
+      responses:
+        "204":
+          description: Rule removed
+        "400":
+          description: Malformed path
+          content:
+            text/plain:
+              schema: { type: string }
+        "404":
+          description: No matching rule
+          content:
+            text/plain:
+              schema: { type: string }
