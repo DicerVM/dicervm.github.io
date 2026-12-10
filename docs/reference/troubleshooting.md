@@ -1,136 +1,55 @@
-<!-- TODO: rewrite for DicerVM -->
+# Troubleshooting
 
-# Troubleshooting DicerVM
+Problems and bugs can be reported in the [DicerVM issue tracker](https://github.com/DicerVM/dicervm/issues).
 
-For DicerVM plans with standard support, Discord is the best first support option. For paid-support plans, email support is available; check your welcome email for details.
+## Where to look
 
-## Doesn't boot right or has a networking issue - perhaps GitHub keys aren't being imported?
+- Daemon log: the terminal running `dicer up`, or `journalctl -u dicer`. Add `--log-level debug` (or `DICER_LOG=debug`) for more detail.
+- VM serial console: `/var/log/dicer/HOSTNAME.txt`, or `dicer vm logs HOSTNAME --lines 0`.
+- Guest agent: `dicer vm health HOSTNAME` shows whether the agent answers, its uptime and the userdata result.
+- Userdata output, inside the VM: `/var/log/dicer-userdata.log`.
+- Boot steps of the guest agent, inside the VM: `journalctl -u dicer-agent`.
 
-Look in the log file outputted from dicer. So if you are running i.e. `k3s` as the host group and VM 1 isn't booting:
+## The daemon does not start
 
-```bash
-sudo cat /var/log/dicer/k3s-1.txt
-```
+- `hypervisor ... is not supported`: only `firecracker` is accepted.
+- `storage ... is not supported`: remove `storage`, or set it to `devmapper`.
+- Errors about the devmapper snapshotter or pulling the image: check `sudo ctr plugins ls | grep devmapper` (the status should be `ok`) and `journalctl -u containerd`. After a host reboot, the loop-backed thin pool needs `dicer-thinpool.service` (`scripts/setup-devmapper.sh --service`). See [Devmapper](/docs/storage/devmapper).
+- Errors about an existing bridge, TAP device or address in use after a crash: start with `sudo dicer up --force`, which removes what the previous run left behind. It refuses when something already answers on the API address.
+- `firecracker` not found: install it in `PATH` or pass `--firecracker PATH`.
 
-If you can get into the VM via the SOS console, then run the following:
+## A VM does not boot or its agent never answers
 
-```bash
-sudo journalctl -u mount-config --no-pager
-```
+Read the serial console log. A VM created with `?wait=agent` (or `dicer vm add --wait`) that does not become ready within the timeout is deleted and the request returns 408; create it without waiting to inspect it.
 
-Look for networking issues, or a bad routing.
+## A VM cannot reach the Internet
 
-If your networking equipment is forcing the microVMs to use IPv6, but you do not have IPv6 connectivity, then you could try to disable IPv6.
+- Check the group's `allow` and `drop` rules with `dicer vm describe HOSTNAME`. With an `allow` list, everything else is dropped, and `drop: [0.0.0.0/0]` also drops DNS.
+- A route on the host for the group's subnet that points elsewhere, for example one added for another DicerVM host, breaks NAT. Check with `ip route` and remove it with `sudo ip route del SUBNET`.
+- If the LAN offers IPv6 without working IPv6 connectivity, programs in the VM may try IPv6 first. Disable it in the VM, for example in userdata:
 
-The host is easier to fix and may mean you can leave the microVMs as they are.
+  ```bash
+  sysctl -w net.ipv6.conf.all.disable_ipv6=1
+  echo "net.ipv6.conf.all.disable_ipv6 = 1" >> /etc/sysctl.conf
+  ```
 
-```bash
-sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
-sudo sysctl -w net.ipv6.conf.default.disable_ipv6=1
-sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=1
-```
+## SSH does not connect
 
-To make it permanent:
+`dicer shell` and `dicer vm exec` do not need SSH and help find out why. Check that the key is in `ssh_keys` (keys from `github_user` are not imported), and that the client has a route to the VM: from another machine, see `dicer vm route`. In macvtap mode the host itself cannot reach VMs.
 
-Then add the following lines to `/etc/sysctl.conf`:
+## Out of disk space
 
-```
-net.ipv6.conf.all.disable_ipv6 = 1
-net.ipv6.conf.default.disable_ipv6 = 1
-net.ipv6.conf.lo.disable_ipv6 = 1
-```
-
-Alternatively, you could try disabling only within the microVM on first boot:
-
-```yaml
-config:
-    host_groups:
-    - name: k3s
-      userdata: |
-        #!/bin/bash
-        sysctl -w net.ipv6.conf.all.disable_ipv6=1
-        sysctl -w net.ipv6.conf.default.disable_ipv6=1
-        sysctl -w net.ipv6.conf.lo.disable_ipv6=1
-
-        echo "net.ipv6.conf.all.disable_ipv6 = 1" |tee -a /etc/sysctl.conf
-        echo "net.ipv6.conf.default.disable_ipv6 = 1" |tee -a /etc/sysctl.conf
-        echo "net.ipv6.conf.lo.disable_ipv6 = 1" |tee -a /etc/sysctl.conf
-
-        # Cause the SSH keys to re re-imported from GitHub on the next boot
-        
-        rm -rf /home/ubuntu/.ssh/github_keys_imported
-
-        # Optionally, reboot the VM to re-import the keys from GitHub
-        # reboot
-```
-
-If you're having issues reaching GitHub for your SSH keys, you can [set them manually](/docs/reference/ssh) in the config or userdata.
-
-## The problem may be fixed by upgrading DicerVM
-
-You can upgrade the DicerVM binary by running the instructions at the end of the [installation page](/docs/getting-started/install).
-
-## I can't connect over SSH
-
-Have a look at the VM's serial console, written to: `/var/log/dicer/vm-1.txt` where `1` is the VM number, and vm is the host group name. 
-
-## The VM can't connect to the Internet
-
-This can occur when there are old or stable routes in place, for instance, if you added a route for `192.168.137.0/24` on another host, but are now running DicerVM on your own workstation.
-
-Check routes with:
+VM disks are thin devices in the devmapper pool. Check the pool's usage:
 
 ```bash
-sudo ip route
+sudo dmsetup status dicer-thinpool
+sudo dicer disk list
 ```
 
-Then delete one with i.e. `sudo ip route del 192.168.137.0/24`.
+To free space:
 
-## I've run out of disk space
+- Delete VMs you no longer need with `dicer vm delete`, and commits with `dicer vm commit delete ID`.
+- Remove unused images with `sudo dicer image wipe --dry-run`, then `sudo dicer image wipe`.
+- Old console logs accumulate in `/var/log/dicer`.
 
-There are three places to perform a prune/clean-up.
-
-1. Check there are not a lot of unused `.img` files from various launches of VMs
-
-```bash
-sudo find / -name *.img
-```
-
-Delete the ones you no longer require. Beware of deleting .img files for VMs that you still need.
-
-2. If you've been working with custom images, prune them from the containerd library:
-
-```bash
-sudo ctr -n dicer i ls
-
-sudo ctr -n dicer i ls -q |xargs sudo ctr -n dicer i rm
-```
-
-If you are using a snapshotter like ZFS or Devmapper, the above command will delete all images and their snapshots.
-
-So to be more selective, you can delete individual images by name:
-
-For instance:
-
-```bash
-sudo ctr -n dicer i rm docker.io/library/ubuntu:22.04
-```
-
-3. Remove the */var/run* folder for DicerVM
-
-The `/var/run` and `/var/log` folders contain logs, sockets, temporary disks, and extracted Kernel files. This can build up over time. `/var/run` is generally ephemeral, and removed on each reboot.
-
-```bash
-sudo rm -rf /var/run/slicer
-sudo rm -rf /var/log/dicer
-```
-
-For the nuclear option, delete all of the containerd's data, this will remove all images, snapshots, including any from containers that you run via Docker, if that's also installed.
-
-```bash
-sudo systemctl stop containerd
-sudo rm -rf /var/lib/containerd
-sudo systemctl restart containerd
-```
-
-If you're using image storage mode and need to resize a VM's disk, see the [storage overview](/docs/storage/overview) for instructions on resizing disk images.
+`dicer image` and `dicer disk` work in containerd's `dicer` namespace and leave other namespaces, such as Docker's, alone.

@@ -1,32 +1,32 @@
-<!-- TODO: rewrite for DicerVM -->
+# Images for microVMs
 
-# Images for DicerVM MicroVMs
+VM root filesystems are OCI images. The daemon pulls them into containerd and unpacks them into the devmapper snapshotter; each VM's disk is a snapshot of the unpacked image.
 
-Images for DicerVM are built with a Dockerfile, and [can be extended](/docs/tasks/custom-image) with additional layers.
+## Published images
 
-It is also possible to build completely different images from scratch, however this is not recommended or documented at this time. So if you need a different OS, reach out to the team via Discord and request it there.
+| Image | Contents |
+|---|---|
+| `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest` | Ubuntu 24.04 with systemd, OpenSSH, the `dicer-agent` service, and a Linux 6.1 kernel at `/boot/vmlinux` |
+| `ghcr.io/dicervm/dicer-kernel:6.1-x86_64` | The kernel alone: `/boot/vmlinux` and `/boot/config` |
 
-[QEMU](https://www.qemu.org/) is required to mount a PCI device such as an Nvidia GPU into a microVM. In all other cases, Firecracker is preferred.
+The kernel is built from Firecracker's guest config plus DicerVM's additions. CI publishes both images from the main branch of the DicerVM repository. CI also attempts `-aarch64` builds, which `dicer new` selects on arm64 hosts; they are not yet tested.
 
-Generally, DicerVM makes use of systemd to run, tune, and manage services and background agents. It is technically possible to use other init systems such as openrc, reach out if this is a core requirement for your usage.
+Ubuntu 24.04 is the only distribution. Other images can be built, as long as they run systemd and start `dicer-agent` at boot, but none are published.
 
-Image availability:
+## Inside the VM
 
-| Operating System | Firecracker (x86_64) | Firecracker (arm64) | QEMU (x86_64) | QEMU (arm64) |
-| - | - | - | - | - |
-| Ubuntu 22.04 | :white_check_mark: | :white_check_mark: | :white_check_mark: | :cross_mark: |
-| Ubuntu 24.04 | :white_check_mark: | :cross_mark: | :cross_mark: | :cross_mark: |
-| Rocky Linux 9 | :white_check_mark: | :cross_mark: | :cross_mark: | :cross_mark: |
-| Arch Linux | :white_check_mark: | :cross_mark: | :cross_mark: | :cross_mark: |
+- The default user is `ubuntu` (uid 1000) with passwordless `sudo` and no password. The root account is locked.
+- The network is configured from the kernel's `ip=` argument.
+- At boot, `dicer-agent` sets the hostname and DNS, installs SSH keys and CA certificates, writes secrets to `/run/slicer/secrets`, and runs userdata.
+- The root filesystem is `/dev/vda`.
 
-Ubuntu 22.04 is supported by Cannoncial is supported [until April 2027](https://ubuntu.com/about/release-cycle).
+## Kernel
 
-Table of image tags:
+The daemon boots the kernel at `/boot/vmlinux` in the VM's image. The config can use another one:
 
-| Operating System | Firecracker (x86_64) | Firecracker (arm64) | QEMU (x86_64) | Default user |
-| ------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Ubuntu 22.04       | `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest`, `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest`         | `ghcr.io/dicervm/dicer-systemd:6.1-aarch64-latest` | `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest` | `ubuntu` |
-| Ubuntu 24.04       | `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest`    |                                                                |                                                              | `ubuntu` |
-| Rocky Linux 9      | `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest`  |                                                                |                                                              | `dicer` |
-| Arch Linux         | `ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest` |                                                                |                                                              | `dicer` |
-The most tested and stable images for *x86_64* are based upon the `5.10.x` Kernel. Feel free to use the `6.9.x` Kernels and report any discrepancies you may find.
+- `kernel_image`: an OCI image with the kernel at `/boot/vmlinux`.
+- `kernel_file`: a kernel file on the host.
+
+## Custom images
+
+Extend `dicer-systemd` with a Dockerfile; see [Build a custom image](/docs/tasks/custom-image). To build the base images from source, see `images/README.md` in the DicerVM repository.

@@ -1,133 +1,141 @@
-<!-- TODO: rewrite for DicerVM -->
+# YAML config reference
 
-# YAML Configuration Reference
+`dicer up` reads a YAML file, `dicer.yaml` by default. Unknown fields are logged as warnings and ignored.
 
-DicerVM uses a YAML configuration file to define host groups, networking, storage, and API settings. Generate one with `dicer new` or let `dicer auto` create one for you.
-
-## Generate a config file
+Generate a config with `dicer new`:
 
 ```bash
-dicer new vm > config.yaml
+dicer new vm > dicer.yaml
 ```
 
-The argument (`vm`) becomes the host group name. `dicer new` detects the host architecture and selects the correct image automatically.
+The argument is the host group's name. `dicer new --help` lists the options, and the output is checked with the same parser `dicer up` uses.
 
-## Full example
+## Example
 
 ```yaml
 config:
   host_groups:
   - name: vm
-    storage: image
-    storage_size: 25G
-    count: 1
+    count: 0
     vcpu: 2
     ram_gb: 4
     network:
       bridge: brvm0
-      tap_prefix: vmtap
+      tap_prefix: vm
       gateway: 192.168.137.1/24
-
-  github_user: alexellis
-
-  image: "ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest"
-
+  ssh_keys:
+  - ssh-ed25519 AAAA... user@host
+  image: ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest
   hypervisor: firecracker
-
+  shutdown_timeout: 90s
   api:
     port: 8080
-    bind_address: "127.0.0.1"
+    bind_address: 127.0.0.1
+    auth:
+      enabled: true
 ```
+
+## Top-level fields
+
+All fields live under `config:`.
+
+| Field | Default | Description |
+|---|---|---|
+| `host_groups` | | List of host groups, see below. |
+| `image` | | OCI image for VM root filesystems. A host group's `image` overrides it. |
+| `kernel_image` | the root filesystem image | OCI image holding the kernel at `/boot/vmlinux`. |
+| `kernel_file` | | Kernel file on the host. Overrides `kernel_image`. |
+| `hypervisor` | `firecracker` | Only `firecracker` is accepted. |
+| `graceful_shutdown` | `true` | Ask guests to shut down when the daemon stops or a VM is deleted. `false` stops them at once. |
+| `shutdown_timeout` | `1m` | How long a guest may take to shut down before it is killed. A Go duration (`90s`, `2m`) or a number of seconds. |
+| `ssh_keys` | | SSH public keys added to the default user of every VM. |
+| `api` | | API listener, see below. |
+
+The fields `github_user` and `insecure_registry` are accepted but have no effect.
 
 ## Host group fields
 
-Each entry in `host_groups` defines a group of identically-configured VMs.
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `name` | string | | Host group name, used to derive bridge and tap names |
-| `count` | int | `1` | Number of VMs to create. Set to `0` to launch VMs via API instead |
-| `vcpu` | int | `2` | vCPUs per VM |
-| `ram_gb` | int | `4` | RAM in GiB per VM |
-| `ram_mb` | int | | RAM in MiB (alternative to `ram_gb`) |
-| `ram_bytes` | int | | RAM in bytes (alternative to `ram_gb`) |
-| `storage` | string | `devmapper` | Storage backend: `image`, `devmapper`, or `zfs` |
-| `storage_size` | string | | Disk size, e.g. `25G` or `512M`. Required for `image` storage |
-| `userdata` | string | | Inline cloud-init user data |
-| `userdata_file` | string | | Path to a cloud-init user data file |
-| `dns_servers` | list | `["8.8.8.8", "1.1.1.1"]` | DNS servers for VMs |
-| `gpu_count` | int | `0` | Number of GPUs to pass through |
-
-Only one of `ram_gb`, `ram_mb`, or `ram_bytes` can be specified.
-
-## Networking
-
-See the [networking reference](/docs/reference/networking) for detailed configuration.
-
-### Bridge mode (default)
-
-VMs get routable IPs on a Linux bridge and are reachable via SSH from the host.
-
-| Field | Type | Description |
+| Field | Default | Description |
 |---|---|---|
-| `network.bridge` | string | Bridge interface name, e.g. `brvm0` |
-| `network.tap_prefix` | string | Prefix for TAP interfaces (max 14 chars) |
-| `network.gateway` | string | Gateway in CIDR notation, e.g. `192.168.137.1/24` |
-| `network.addresses` | list | Optional static IPs. Auto-assigned from the gateway range if empty |
+| `name` | | Letters, digits and `-`. Prefix of VM hostnames (`vm-1`). Must be unique. |
+| `count` | `1` | VMs the daemon creates at start-up, named `NAME-1` to `NAME-N`. `0` creates VMs only through the API. |
+| `max_count` | `0` | Most VMs the group may hold. `0` means no limit. |
+| `vcpu` (alias `cpus`) | `2` | vCPUs per VM, and the most a VM in the group can be given. |
+| `ram_gb`, `ram_mb`, `ram_bytes` | 4 GiB | RAM per VM, and the most a VM can be given. `ram_bytes` wins over `ram_mb`, which wins over `ram_gb`. |
+| `image` | top-level `image` | Image for this group. |
+| `userdata` | | Script run as root on each VM's first boot. See [Userdata](/docs/tasks/userdata). |
+| `userdata_file` | | File holding the userdata, read each time a VM is created. Overrides `userdata`. |
+| `dns_servers` | `8.8.8.8`, `1.1.1.1` | DNS servers for the VMs. |
+| `network` | bridge mode | See below and [Networking](/docs/reference/networking). |
+| `ca` | | CA certificates the VMs trust. See [Custom Certificate Authority](/docs/reference/ca-trust). |
+| `proxy` | | Run the egress proxy for the group. See [Proxy](/docs/proxy/overview). |
 
-### Isolated mode
+Accepted for compatibility, with no effect:
 
-VMs have no inbound access from the host network. Use `dicer vm exec`, `dicer vm forward`, or `dicer vm shell` to interact with them.
+- `storage`: only `devmapper` (or `image`, treated the same) is accepted. See [Storage](/docs/storage/overview).
+- `storage_size`: every disk has the devmapper `base_image_size`.
+- `persistent`: VMs created at start-up are always persistent; for API-created VMs the request decides.
+- `gpu_count`: logged as unsupported.
 
-| Field | Type | Description |
+## network
+
+| Field | Modes | Description |
 |---|---|---|
-| `network.mode` | string | Set to `isolated` |
-| `network.drop` | list | CIDRs to block |
-| `network.allow` | list | CIDRs to allow (whitelist mode if no `drop` rules) |
+| `mode` | | `bridge` (default, also when empty), `isolated` or `macvtap`. |
+| `bridge` | bridge | Bridge name. Default `brvm0`. At most 15 characters. |
+| `tap_prefix` | all | Prefix of TAP device names, at most 14 characters. Default `vm`. |
+| `gateway` | bridge, macvtap | Gateway with prefix length. Bridge mode: the host's address on the bridge, default `192.168.137.1/24`. Macvtap mode: the LAN router, required. |
+| `range` | all | Addresses to allocate from, as `first-last` or a CIDR. In isolated mode, the block the VMs' /30s come from. |
+| `addresses` | bridge, macvtap | A static list of addresses to allocate from. |
+| `parent` | macvtap | Host interface to attach to. Default: the interface of the IPv4 default route. |
+| `allow` | bridge, isolated | Destinations VMs may reach: CIDR or address, optionally with `:PORT`. Everything else is dropped. |
+| `drop` | bridge, isolated | Destinations VMs may not reach, in the same format. |
 
-## Storage
+Host groups on one host need distinct names, bridges, TAP prefixes and subnets.
 
-| Backend | Notes |
+## ca
+
+| Field | Description |
 |---|---|
-| `image` | Disk image cloned from the rootfs. Simplest to set up. Requires `storage_size`. Launches are fastest when DicerVM runs from an [XFS directory](/docs/storage/overview#use-xfs-for-faster-launches). See the [walkthrough](/docs/getting-started/walkthrough). |
-| `devmapper` | Device mapper snapshots. Fastest cloning. See [devmapper docs](/docs/storage/devmapper). |
-| `zfs` | ZFS volumes. See ZFS docs. |
+| `generate` | `true`: create (or load) the group's own CA in `/var/lib/dicer/ca/GROUP/`. |
+| `files` | PEM files whose certificates the VMs trust, absolute or relative to the directory `dicer up` runs in. |
 
-## SSH access
+## proxy
 
-| Field | Type | Description |
+`proxy: {}` or `proxy: true` uses the defaults. A `proxy` block turns on `ca.generate`.
+
+| Field | Default | Description |
 |---|---|---|
-| `github_user` | string | GitHub username - public SSH keys are fetched from the profile |
-| `ssh_keys` | list | SSH public keys as strings |
+| `bind` | `192.168.222.1` | Listen address, or `ADDRESS/PREFIX`. An address no interface has is put on a dummy interface while the daemon runs. Each group's proxy needs its own address. |
+| `mode` | `strict` | `strict` or `audit`. |
+| `http_port` | `3128` | `0` picks a free port. |
+| `https_port` | `3129` | `0` picks a free port. |
+| `deny_cidrs` | private and link-local ranges, and the host's own subnets | Ranges the proxy never connects to. |
+| `sans` | | Extra names or addresses for the listener certificate. |
+| `trace` | `false` | Log every stage of each connection. |
 
-At least one of `github_user` or `ssh_keys` is needed for SSH access. Keys can also be managed via the [SSH keys API](/docs/reference/ssh).
+When `allow` or `drop` restrict traffic, the proxy's two ports are added to `allow` automatically.
 
-## API
+## api
 
-The API can bind to a TCP address or a unix socket.
+| Field | Default | Description |
+|---|---|---|
+| `port` | `8080` | TCP port. |
+| `bind_address` | `127.0.0.1` | TCP address, or a Unix socket path. |
+| `socket` | | Unix socket path. Takes precedence over `port` and `bind_address`. |
+| `auth.enabled` | `true` | Require the bearer token on TCP. |
 
-With TCP, requests are authenticated with a bearer token written to `/var/lib/dicer/auth/token`. With a unix socket, the OS filesystem permissions control access so no token is needed.
+The token is created on first start in `/var/lib/dicer/auth/token`. Requests over a Unix socket are not authenticated; the socket's file permissions control access.
 
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `api.port` | int | `8080` | TCP port |
-| `api.bind_address` | string | `127.0.0.1` | TCP address or unix socket path (e.g. `./dicer.sock`) |
-| `api.auth.enabled` | bool | `true` | Enable bearer token authentication |
+## Command-line flags of dicer up
 
-See the [API reference](/docs/reference/api) for endpoint documentation.
-
-## Other fields
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `image` | string | | OCI image reference for the root filesystem |
-| `kernel_image` | string | | OCI image containing a kernel (optional) |
-| `kernel_file` | string | | Path to a kernel binary (optional, extracted from rootfs if not set) |
-| `hypervisor` | string | `firecracker` | `firecracker` or `cloud-hypervisor` |
-| `graceful_shutdown` | bool | `true` | Send ACPI shutdown before killing VMs |
-| `pci` | map | | PCI device passthrough. See VFIO docs |
-
-When running DicerVM as a daemon with Firecracker, you can also pass
-`--suspend-on-shutdown` to `dicer up` to suspend running VMs when the daemon
-stops and automatically restore them on the next daemon start. See [Preserve
-VM state across host reboots](/docs/getting-started/daemon#preserve-vm-state-across-host-reboots).
+| Flag | Default | Description |
+|---|---|---|
+| `--state-dir` | `/var/lib/dicer` | Token, state, CAs, secrets, snapshots and proxy data. |
+| `--run-dir` | `/run/dicer` | Firecracker sockets and per-VM runtime files. |
+| `--log-dir` | `/var/log/dicer` | VM console logs. |
+| `--firecracker` | `firecracker` (`DICER_FIRECRACKER`) | Firecracker binary. |
+| `--containerd` | `/run/containerd/containerd.sock` (`DICER_CONTAINERD`) | containerd socket. |
+| `--log-level` | `info` (`DICER_LOG`, `RUST_LOG`) | Log filter. |
+| `--force` | | Clean up VMMs, TAPs, bridges and firewall chains left by an unclean exit before starting. |
+| `--runtime` | `firecracker` | `local` runs each "VM" as an in-process agent on the host, with no isolation, for development and tests. |

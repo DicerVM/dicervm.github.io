@@ -37,7 +37,7 @@ dicer shell vm-1
 dicer wt pull vm-1 .
 ```
 
-A linked worktree's `.git` is a file pointing at the host repository, so it cannot simply be copied. `dicer wt push` clones the current branch into a staging directory on the host and sends that.
+A linked worktree's `.git` is a file pointing at the host repository, so it cannot be copied as is. `dicer wt push` clones the current branch into a staging directory on the host and sends that.
 
 ::: warning Do not edit the host worktree while a VM holds it
 `dicer wt pull` refuses when the host worktree has uncommitted changes that differ from those it had at the push (or the last pull), unless `--force` is given. With `--force`, host changes are overwritten.

@@ -1,51 +1,23 @@
-<!-- TODO: rewrite for DicerVM -->
+# Networking
 
-# Networking modes for DicerVM microVMs
+Firecracker gives each VM a virtio network device backed by a TAP device on the host. DicerVM sets up the TAP, addressing, NAT and filtering for each host group according to its `network` block. The guest's address, gateway and DNS come from the kernel's `ip=` argument, so there is no DHCP.
 
-The Firecracker, QEMU, and Cloud Hypervisors use TAP devices for networking. A Linux TAP operates at Layer 2 (Data Link Layer), one end is attached to the microVM, and the other end is attached to the host system. Firecracker also supports offline VMs with no virtual network device.
+Modes:
 
-DicerVM supports multiple networking modes for microVMs, each with their own pros and cons. Generally, you should use the default option (Bridge Networking) unless you have specific requirements that need a different mode.
+- [Bridge](#bridge) (default): VMs share a Linux bridge per host group and can reach each other. The host reaches them by IP.
+- [Isolated](#isolated): each VM has its own network namespace. VMs cannot reach each other.
+- [Macvtap](#macvtap): VMs sit directly on a LAN, with addresses from the LAN's subnet.
+- [No network](#no-network): a VM without a network device.
 
-See `dicer new --help` to generate a DicerVM config with bridge-based networking. You can also provide a CIDR block to allocate IP addresses from, if you need to run DicerVM across different machines and have them all be routable on the local network.
+All modes can be combined with the [egress proxy](/docs/proxy/overview). `allow` and `drop` rules apply in bridge and isolated mode.
 
-How do you pick?
+## Bridge
 
-* [Bridge networking](#bridge-networking) is the default - use it when you want to get started. It lets VMs talk to each other, so it's ideal for K3s where nodes need direct IP to IP access. The host can ingress to VMs via their IP.
-
-* [Isolated networking](#isolated-mode-networking) is best when you're running appliances that are connected to the Internet, and can run untrusted workloads, or for other multi-tenant services. You can block VMs from egressing to specific IPs or entire CIDRs like your LAN i.e. `192.168.0.0/24`. There is no ingress available other than via `dicer forward` or via network tunnels such as [Inlets](https://inlets.dev).
-
-* [No networking](#no-networking) runs Firecracker VMs offline with no NIC or IP address. Use it for workloads with dependencies already installed.
-
-* [Macvtap networking](#macvtap-networking-direct-lan-access) places VMs directly on your LAN as if they were physical machines. Use it for homelab clusters, appliances like Pi-hole, or any long-running services that need to be first-class citizens on your network. Supports both DHCP (router-assigned IPs) and static IP pools. Note that the host itself cannot reach VMs by IP in this mode.
-
-* [CNI mode](#cni-networking) is generally not recommended or required, but enables additional networking modes, and shares a single pool of IPs across all DicerVM daemons running in this mode.
-
-## Bridge Networking
-
-The default for DicerVM is to use create a Linux bridge per DicerVM daemon, and to attach all microVMs within that hostgroup to the bridge. This allows microVMs to communicate with each other and with the host system.
-
-The bridge also makes the microVMs routable from outside the host system on the local network, subject to the other machine having direct access to the machine where the DicerVM daemon is running, and adding a route to the microVM subnet.
-
-Pros:
-
-* Default mode, and best tested option
-* Easy to route to microVMs from outside the host system
-* Allocate a fixed set of IP addresses, or allocate from a larger subnet
-
-Cons:
-
-* microVMs can communicate with the host, and the rest of the LAN, which may not be desirable in some use-cases
-* There can be learning delays with a Linux bridge, so occasionally a microVM may boot up and not be able to resolve DNS for a few seconds
-
-Example with IPs allocated from the subnet automatically:
+The daemon creates a bridge for the host group, gives it the `gateway` address, attaches each VM's TAP to it, and masquerades outgoing traffic.
 
 ```bash
-dicer new vm \
-  --count=3 \
-  --cidr=192.168.137.0/24
+dicer new vm --count 3 --cidr 192.168.137.0/24
 ```
-
-This generates:
 
 ```yaml
 config:
@@ -54,376 +26,133 @@ config:
     count: 3
     network:
       bridge: brvm0
-      tap_prefix: vmtap
+      tap_prefix: vm
       gateway: 192.168.137.1/24
 ```
 
-To specify a custom IP range within the subnet, use the `--range` flag:
+The first address of `--cidr` becomes the gateway; an address that is not the network address is used as the gateway itself. VMs get the following addresses in order.
+
+To limit which addresses VMs get, use `range`:
 
 ```bash
-dicer new vm \
-  --count=3 \
-  --cidr=192.168.137.0/24 \
-  --range=192.168.137.20-192.168.137.80
+dicer new vm --cidr 192.168.137.0/24 --range 192.168.137.20-192.168.137.80
 ```
 
-This adds a `range: 192.168.137.20-192.168.137.80` field to the network configuration in the YAML.
-
-Alternatively, to assign from a static list of IP addresses, use the `addresses` field in YAML:
+or a static list:
 
 ```yaml
-config:
-  host_groups:
-  - name: vm
-    count: 3
     network:
       bridge: brvm0
-      tap_prefix: vmtap
+      tap_prefix: vm
       gateway: 192.168.137.1/24
       addresses:
-      - 192.168.137.2/24
-      - 192.168.137.3/24
-      - 192.168.137.4/24
+      - 192.168.137.2
+      - 192.168.137.3
 ```
 
-## CNI Networking
+`dicer vm add --ip ADDRESS` picks a specific free address.
 
-Container Network Interface (CNI) is a popular networking standard in the container ecosystem, and is used by OpenFaaS Edge (faasd), Kubernetes, and various other low-level projects.
+### Reaching VMs from other machines
 
-DicerVM ships with a CNI configuration that acts in a similar way to the bridge mode. Just like with the bridge mode, microVMs can communicate with each other and with the host system, and are routable from outside the host system on the local network.
+Other machines on the LAN need a route to the group's subnet through the DicerVM host. `dicer vm route` prints the commands:
 
-The combination of `bridge`, and `firewall` CNI plugins are used in the default configuration, however you can also change this as needed for instance to bypass the `bridge` plugin and use something simpler like `ptp`.
+```bash
+dicer vm route dicer.yaml
+dicer vm route dicer.yaml --os darwin --host-ip 192.168.1.10
+```
 
-Pros:
+Run them on the other machine, never on the DicerVM host itself. `--host-ip` is the DicerVM host's address as the other machine sees it; the default is the address of the interface with the default route.
 
-* Network addresses are allocated from a large, fixed pool defined in a config file
+## Isolated
 
-Cons:
+Each VM's TAP lives in its own network namespace (`dicer-<tap>`), joined to the host by a veth pair. The host routes and filters the traffic and masquerades it on the way out. VMs cannot reach each other.
 
-* Reliance on CNI to manage networking
-* microVMs can communicate with the host, and the rest of the LAN, which may not be desirable in some use-cases
-* May also have learning delays like the bridge mode
-
-Example:
+```bash
+dicer new agents --net isolated --count 0
+```
 
 ```yaml
-config:
-  host_groups:
-    - name: vm
-  network_name: "dicer"
+    network:
+      mode: isolated
+      tap_prefix: agents
 ```
 
-To use CNI, leave off the `network` section of the hostgroup.
-
-The `dicer` network is defined at: `/etc/cni/net.d/51-dicer.conflist` and can be edited. Additional named configs can be created and selected by changing the `network_name` field in the hostgroup config.
-
-## Isolated Mode Networking
-
-In this mode, each microVM's TAP is created in a private network namespace, then connected to the host via a veth pair. Each VM is fully isolated from the others, from the host, and from the LAN.
-
-Pros:
-
-* Built-in mechanism to block / drop all traffic to specific destinations
-* microVMs cannot communicate with each other
-* microVMs cannot communicate with the host system
-* microVMs cannot communicate with the rest of the LAN
-
-Cons:
-
-* Newer mode, less tested than bridge or CNI modes
-* Additional complexity in managing the network namespaces and cleaning up all resources in error conditions or crashes
-* Maximum node group name including the suffix `-` and a number, can't be longer than 15 characters. I.e. `agents-1` up to `agents-1000` is fine, but `isolated-agents-1` would not fit.
-
-### Quick start
-
-The easiest way to use isolated mode is with `dicer new` - no IP range is needed:
+No addresses need to be configured. The group gets a /22 inside `169.254.0.0/16`, derived from its name, and each VM gets a /30 inside it. `--isolated-range` (`range` in the config) picks the block instead, for example when two groups' derived blocks collide:
 
 ```bash
-dicer new sandbox --net=isolated
+dicer new agents --net isolated --isolated-range 169.254.100.0/22
 ```
 
-This generates a minimal config with no `range:` field. DicerVM automatically derives a `/22` subnet within `169.254.0.0/16` from the hostgroup name. Each `/22` provides 256 usable `/30` blocks (one per VM).
+There is no inbound access from the LAN. Use `dicer vm exec`, `dicer shell` and `dicer vm forward`, which go through the guest agent over vsock.
 
-To add firewall rules at generation time:
+## Allow and drop rules
 
-```bash
-dicer new sandbox --net=isolated --drop 192.168.1.0/24
-```
-
-The generated YAML looks like:
+`network.allow` and `network.drop` limit where a group's VMs may connect. Each entry is a CIDR or an address, optionally with a destination port: `10.0.0.0/8`, `1.2.3.4`, `192.168.222.1:3128`, `10.0.0.0/8:443`. A port matches both TCP and UDP.
 
 ```yaml
-config:
-  host_groups:
-    - name: sandbox
-      network:
-        mode: "isolated"
-        drop: ["192.168.1.0/24"]
+    network:
+      mode: isolated
+      drop: ["0.0.0.0/0"]
+      allow: ["192.168.222.1:3128", "192.168.222.1:3129"]
 ```
 
-This is safe to use with multiple DicerVM daemons running on the same host - each hostgroup name hashes to a different subnet, and DicerVM checks for IP collisions on host interfaces before assigning each `/30` block, skipping any that are already in use.
+- With only `drop`, everything else is allowed.
+- With `allow`, everything not allowed is dropped. DNS (port 53) to the group's `dns_servers` stays allowed unless a `drop` entry matches it first.
+- Where entries overlap, the more specific one wins: a longer prefix beats a shorter one, and at the same prefix an entry with a port beats one without. At equal specificity `drop` wins.
 
-### Specifying an explicit range
+So the example lets VMs reach only ports 3128 and 3129 of 192.168.222.1, and DNS is dropped too. `allow: [10.0.0.0/8]` with `drop: [10.1.0.0/16]` keeps 10.1.0.0/16 out.
 
-If you prefer to control the exact subnet, you can specify a `range:` field. This is useful when you want deterministic IP assignments or need to coordinate ranges across many host groups manually.
+A group with a `proxy` block gets the proxy's ports added to `allow` when the lists restrict traffic.
+
+Per VM, `dicer vm add --allow RULE --drop RULE` (and `network.allow`/`network.drop` in the create request) replace the group's lists for that VM; an empty list in the API clears them. `dicer vm describe` shows the effective lists.
+
+The rules are enforced in the `ip dicer` nftables table: in a `vm-<tap>` chain for forwarded traffic, and in `vm-<tap>-in` for traffic to the host's own addresses.
+
+`dicer new` writes rules with `--allow` and `--drop`.
+
+## Macvtap
+
+`mode: macvtap` puts VMs directly on the LAN of a host interface, as separate machines on the same switch.
+
+```bash
+dicer new lan --net macvtap --parent eth1 --cidr 192.168.1.1/24
+```
 
 ```yaml
-config:
-  host_groups:
-    - name: sandbox
-      network:
-        mode: "isolated"
-        range: "169.254.100.0/22"
-        drop: ["192.168.1.0/24"]
+    network:
+      mode: macvtap
+      parent: eth1
+      gateway: 192.168.1.1/24
 ```
 
-A `/22` range gives 256 usable `/30` blocks. Each `/30` contains 4 IPs: network, gateway, host (microVM), and broadcast.
+- `parent`: the host interface. Default: the interface of the IPv4 default route.
+- `gateway`: the LAN router's address with the LAN's prefix length. Required.
+- Addresses come from `range` or `addresses` when given, otherwise from the last 35 host addresses of the subnet (`.220` to `.254` in a /24). Keep that pool out of the router's DHCP range. `dicer vm add --ip` may pick any free address in the subnet.
+- Each VM's MAC address is derived from its group and hostname, so it stays the same across restarts and can be used for reservations on the router.
 
-When using explicit ranges with multiple host groups or multiple DicerVM daemons on the same host, use non-overlapping subnets:
+Limitations:
 
-* `169.254.100.0/22`
-* `169.254.104.0/22`
-* `169.254.108.0/22`
-* `169.254.112.0/22`
+- Addresses are static. DHCP from the LAN router is not supported.
+- The host cannot reach the VMs over the network, and the VMs cannot reach the host's addresses on the parent interface. Linux does not pass frames between a macvlan device and its parent. `vm exec`, `cp`, `shell` and `forward` work, as they use vsock.
+- VMs on the same parent can reach each other.
+- There is no NAT, and `allow`/`drop` are not applied.
 
-When DicerVM is running on different hosts, you can re-use the same subnet ranges on different machines.
+Firecracker can only attach to TAP devices, so each VM gets a TAP for Firecracker and a macvlan device (`dmv` plus eight hex digits) on the parent with the guest's MAC address. tc `mirred` redirects move frames between the two. This needs the `macvlan`, `sch_ingress`, `cls_u32` and `act_mirred` kernel modules.
 
-You can also pass an explicit range via `dicer new`:
-
-```bash
-dicer new sandbox --net=isolated --isolated-range 169.254.100.0/22
-```
-
-### Drop and allow rules
-
-The `drop` list contains CIDR blocks that should be blocked for all microVMs in this hostgroup. In the example above, all microVMs will have all traffic to the standard LAN network `192.168.1.0/24` dropped before it has a chance to leave the private network namespace.
-
-### Firewall
-
-There is both a `drop` and an `allow` list that can be given in the networking section.
-
-When only `drop` is given, all other traffic is allowed which hasn't been explicitly blocked.
-
-When only `allow` is given, all other traffic is blocked which hasn't been explicitly allowed.
-
-When neither `drop`, nor `allow` are given, then all traffic is allowed.
-
-### Additional configuration for Netplan
-
-On Ubuntu 22.04 (Server), netplan can take over the veth pair that DicerVM creates for the isolated network mode. NetworkManager doesn't tend to have this issue and ships with Ubuntu Desktop.
-
-If you run into issues (confirmed by `ip addr` showing no IP on the `ve-` interfaces), run the following:
-
-```bash
-cat <<EOF | sudo tee /etc/systemd/network/00-veth-ignore.network > /dev/null
-[Match]
-Name=ve-* veth*
-Driver=veth
-
-[Link]
-Unmanaged=yes
-
-[Network]
-KeepConfiguration=yes
-EOF
-```
-
-Update `/etc/systemd/networkd.conf` as per the following:
-
-```bash
-cat <<EOF | sudo tee /etc/systemd/networkd.conf > /dev/null
-[Network]
-KeepConfiguration=yes
-ManageForeignRoutes=no
-#SpeedMeter=no
-#SpeedMeterIntervalSec=10sec
-#ManageForeignRoutingPolicyRules=yes
-#ManageForeignRoutes=yes
-#RouteTable=
-#IPv6PrivacyExtensions=no
-
-[DHCPv4]
-#DUIDType=vendor
-#DUIDRawData=
-
-[DHCPv6]
-#DUIDType=vendor
-#DUIDRawData=
-EOF
-```
-
-Then reload and restart DicerVM and the isolated network mode microVMs:
-
-```bash
-sudo chmod 644 /etc/systemd/network/00-veth-ignore.network
-sudo systemctl restart systemd-networkd
-```
-
-## No networking
-
-Launch an offline VM in an existing host group:
+## No network
 
 ```bash
 dicer vm add vm --network none --wait
 ```
 
-The VM has no virtual NIC, IP lease, TAP, veth, or network namespace. It cannot reach the Internet, LAN, or DicerVM Proxy. `dicer vm exec`, `shell`, `cp`, health checks, and forwarding to guest loopback services remain available over vsock.
+The VM has no network device, address or TAP. It cannot reach the Internet, the LAN or the proxy. `dicer vm exec`, `shell`, `cp`, health checks and forwarding to services inside the VM still work over vsock.
 
-`none` is a per-VM option on `dicer vm add` and `dicer vm fork`. Explicit IP and allow/drop overrides cannot be combined with `none`.
+`--network none` is a per-VM option of `dicer vm add` and `dicer vm fork`. Leaving `--network` out uses the host group's networking.
 
-When creating VMs without networking, use userdata that can run offline and supply guest SSH keys directly with `--ssh-key`. Guest GitHub key downloads are skipped on offline VMs. To install dependencies online and then run offline, see [prepare online, fork offline](/docs/platform/forking#prepare-online-fork-offline).
+## DNS
 
-Omitting the `--network` flag uses the host group's configured networking for both creation and forks, regardless of the source VM's attachment.
+VMs use the group's `dns_servers`, by default `8.8.8.8` and `1.1.1.1`.
 
-## Macvtap Networking (Direct LAN Access)
+## Cleaning up after a crash
 
-Macvtap mode connects VMs directly to your LAN, making them appear as native network devices alongside your physical machines. The VMs can obtain IP addresses from your router's DHCP server, or you can configure a static IP pool managed by DicerVM.
-
-This mode works well for:
-
-- K3s Kubernetes clusters - [Single-node or multi-node clusters](/docs/examples/ha-k3s) that need stable, long-running infrastructure
-- Network appliances - [Pi-hole for ad-blocking and DNS](/docs/examples/pihole-adblock), DNS servers, DHCP servers
-- Authentication and identity services - Keycloak, LDAP servers, Active Directory
-- Server-type workloads - Any service that benefits from being a native LAN device
-
-Pros:
-
-* VMs appear as native devices on your LAN with direct IP addresses
-* Works with existing network infrastructure (router DHCP, DNS)
-* No need to configure routes on other LAN devices to reach VMs
-* Supports both DHCP and static IP allocation
-* Stable MAC addresses enable DHCP reservations
-
-Cons:
-
-* Host cannot directly reach VMs via their network IP (macvtap architecture limitation)
-
-### Requirements and Configuration
-
-**Image Requirements:**
-
-Macvtap networking requires standard DicerVM images. Min images do not contain the DHCP client package (`isc-dhcp-client` on Ubuntu) by default. While the package can be added if needed, the standard image is preferred for this networking mode.
-
-Both arm64 and x86_64 architectures are supported.
-
-**Parent Network Interface:**
-
-Macvtap requires a parent host network interface to attach VMs to your LAN. By default, DicerVM automatically selects the host's primary network interface by querying the kernel routing table to determine which interface is used for outbound internet traffic.
-
-If you need to explicitly select a different interface, you can override the automatic selection:
-
-- In YAML: Add `parent: eth1` to the `network:` section
-- With `dicer new`: Use the `--parent=eth1` flag
-
-Example overriding the parent interface:
-
-```bash
-dicer new lan \
-  --net=macvtap \
-  --parent=eth1 \
-  --count=1 \
-> lan.yaml
-```
-
-This generates:
-
-```yaml
-config:
-  host_groups:
-    - name: lan
-      count: 1
-      network:
-        mode: macvtap
-        parent: eth1
-```
-
-### DHCP mode
-
-In DHCP mode, your router's DHCP server assigns IP addresses to VMs automatically. The VMs appear as regular network devices on your LAN.
-
-To generate a config with DHCP mode:
-
-```bash
-dicer new lan \
-  --net=macvtap \
-  --count=1 \
-> lan.yaml
-
-sudo dicer up lan.yaml
-```
-
-The generated YAML:
-
-```yaml
-config:
-  host_groups:
-    - name: lan
-      count: 1
-      network:
-        mode: macvtap
-```
-
-After the VMs boot, use `dicer list` to see the IP addresses assigned by your router's DHCP server.
-
-### Static IP pool mode
-
-Static IP pool mode gives you predictable, stable IP addresses for your VMs.
-
-When you specify a gateway CIDR, DicerVM automatically allocates IPs from the `.220-.254` range (35 addresses) at the end of your subnet. This range can be overridden using the `--range` flag to specify a custom pool.
-
-```bash
-# Example LAN: 192.168.1.0/24, gateway: 192.168.1.1
-# DicerVM will allocate 192.168.1.220-192.168.1.254
-dicer new lan \
-  --net=macvtap \
-  --cidr=192.168.1.0/24 \
-  --count=1 \
-> lan.yaml
-
-sudo dicer up lan.yaml
-```
-
-The generated YAML:
-
-```yaml
-config:
-  host_groups:
-    - name: lan
-      count: 1
-      network:
-        mode: macvtap
-        gateway: 192.168.1.1/24
-```
-
-To use a custom range, add the `--range` flag with a start-end format (e.g., `--range=192.168.1.100-192.168.1.200`) which will add a `range:` field to the generated YAML.
-
-> **Important:** 
-> - Make sure the IP range is outside your router's DHCP pool to avoid conflicts
-> - Replace `192.168.1.0/24` with your actual LAN CIDR in the command above
-> - **`dicer new` assumes the gateway is at `.1` of the supplied CIDR.** If your router's gateway uses a different address (e.g., `.254`), edit the `gateway:` field in the generated YAML before running `dicer up`
-
-For full control over IP allocation, you can manually specify each IP address using the `addresses:` field:
-
-```yaml
-config:
-  host_groups:
-    - name: lan
-      count: 3
-      network:
-        mode: macvtap
-        gateway: 192.168.1.1/24
-        addresses:
-          - 192.168.1.200
-          - 192.168.1.201
-          - 192.168.1.202
-```
-
-### MAC address reservations
-
-DicerVM generates stable MAC addresses for each VM based on the VM's hostname. This means the same VM name always gets the same MAC address across restarts.
-
-Once you know a VM's MAC address, you can create a DHCP reservation in your router to make the IP address "static" even when using DHCP mode. This gives you the flexibility of DHCP with the predictability of static IPs.
-
-To find a VM's MAC address:
-- Check your router's DHCP client list
-- Run `ip link` inside the VM to view network interface details
+Bridges, TAPs, namespaces and nftables chains are removed when the daemon exits cleanly. After a crash, `sudo dicer up --force` removes what the previous run left behind before starting.

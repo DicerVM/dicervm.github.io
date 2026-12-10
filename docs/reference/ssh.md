@@ -1,60 +1,50 @@
-<!-- TODO: rewrite for DicerVM -->
+# SSH access to VMs
 
-# Log into a VM using SSH
+`dicer shell`, `dicer vm exec`, `dicer cp` and `dicer vm forward` go through the API and the guest agent, and do not need SSH. SSH is useful for tools that expect it, such as `rsync`, `scp` or VS Code Remote SSH.
 
-This page covers two concepts:
+The `dicer-systemd` image runs an OpenSSH server. The client needs a route to the VM: from the host in bridge mode, or from another machine with the routes printed by `dicer vm route`. See [Networking](/docs/reference/networking).
 
-1. SSH access to a running VM over the network (covered on this page)
-2. Serial Over SSH console (SOS)
-
-## SSH access to a running VM over the network
-
-Unless you have optimised an image to turn off the bundled OpenSSH server, then it will start when the VM boots.
-
-You can configure VMs within a hostgroup with your SSH keys in two ways.
-
-### Using the `github_user` field
-
-The simplest option is to use GitHub. Set your SSH keys on your profile, then they'll be available at `https://github.com/USER.keys`
-
-```yaml
-config:
-  github_user: alexellis
+```bash
+ssh ubuntu@192.168.137.2
 ```
 
-Only one username can be specified within the `github_user` field.
+## Adding keys
 
-### Using the `ssh_keys` field
+Keys go into `~/.ssh/authorized_keys` of the default user at boot.
 
-The `ssh_keys` field removes the dependency on GitHub, and speeds up the boot by avoiding a call over the Internet to a remote server.
-
-This method supports multiple keys.
+For every VM, in the config:
 
 ```yaml
 config:
   ssh_keys:
-    - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC3... user@host
-    # For a multi-line key, use YAML's pipe syntax
-    - |
-        ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB3... user@host
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB3... user@host
+  - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC3... user@host
 ```
 
-### Using the `userdata` field to set up SSH keys
+`dicer new` adds the keys in `~/.ssh/*.pub` by default (`--find-ssh-keys=false` turns that off), and `--ssh-key KEY` adds a key or a `.pub` file.
 
-You can also use the `userdata` field to set up SSH keys, as shown in the [Userdata for microVMs](/docs/tasks/userdata) page.
+For one VM, in addition to the config's keys:
+
+```bash
+dicer vm add vm --ssh-key "$(cat ~/.ssh/id_ed25519.pub)"
+```
+
+The API takes the same list as `ssh_keys` in the create request.
+
+Importing keys from a GitHub profile (`github_user` in the config, `--import-user` on `dicer vm add`) is accepted but not implemented yet; list the keys in `ssh_keys` instead.
+
+## With userdata
+
+Userdata can also install keys. It runs as root, with `TARGET_USER` set to the default user:
 
 ```yaml
 config:
-    host_groups:
-    - name: vm
-      userdata: |
-        #!/bin/bash
-        mkdir -p /home/ubuntu/.ssh
-        echo "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC3... user@host" >> /home/ubuntu/.ssh/authorized_keys
-        chmod 600 /home/ubuntu/.ssh/authorized_keys
-        chown -R ubuntu:ubuntu /home/ubuntu/.ssh
+  host_groups:
+  - name: vm
+    userdata: |
+      home=$(getent passwd "$TARGET_USER" | cut -d: -f6)
+      mkdir -p "$home/.ssh"
+      echo "ssh-ed25519 AAAA... user@host" >> "$home/.ssh/authorized_keys"
+      chmod 700 "$home/.ssh" && chmod 600 "$home/.ssh/authorized_keys"
+      chown -R "$TARGET_USER:" "$home/.ssh"
 ```
-
-If you're running a different OS image such as Rocky Linux, make sure you change the home directory and user/group name accordingly.
-
-The `TARGET_USER` environment variable will also be set within the context of the `userdata` script, so you could use that instead of hard-coding `/home/ubuntu` or `/home/dicer`.

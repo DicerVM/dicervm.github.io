@@ -42,4 +42,4 @@ dicer cp --permissions 0755 ./script.sh vm-1:/usr/local/bin/script.sh --uid 0 --
 
 ## Through the API
 
-`dicer cp` uses `GET` and `POST /vm/{hostname}/cp`. The SDKs wrap the same endpoint. See the [REST API reference](/docs/reference/api#copy-files).
+`dicer cp` uses `GET` and `POST /vm/{hostname}/cp`. The SDKs wrap the same endpoint. See the [REST API reference](/docs/reference/api#copy-files-to-and-from-the-microvm).

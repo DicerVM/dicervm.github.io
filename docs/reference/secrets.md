@@ -1,183 +1,61 @@
-<!-- TODO: rewrite for DicerVM -->
+# Secrets
 
-# Secrets Management
+Secrets are small files, such as API keys, database credentials or TLS keys, that the daemon stores on the host and writes into the VMs that are granted them.
 
-DicerVM provides a secure secrets management system that enables sharing of sensitive data between the host and guest VMs through a VSOCK-based secrets server. Secrets are stored on the host and synchronized to guest VMs via the `dicer-agent` service.
-
-## Common Use Cases
-
-The secrets system is ideal for securely sharing database credentials, API keys and tokens, TLS certificates and private keys, SSH keys, and other sensitive configuration data between the host and guest VMs.
+To keep a credential out of the VM altogether and have it added to outgoing requests instead, use the [egress proxy](/docs/proxy/overview).
 
 ## How it works
 
-1. Secrets are created manually or through the DicerVM CLI or [API](/docs/reference/api#manage-secrets). Secrets are stored securely on the host filesystem in the `.secrets` folder.
+1. A secret is created through the CLI or the [API](/docs/reference/api#secrets). The daemon stores its value in `/var/lib/dicer/secrets/` (mode 0600) with its permissions and ownership.
+2. A VM is granted secrets by name when it is created or forked.
+3. At boot, the guest agent fetches the VM's secrets from the host over vsock and writes them to `/run/slicer/secrets/NAME` with the secret's mode, uid and gid. Files in that directory that are not granted secrets are removed.
 
-2. A HTTP secrets server listing on the host VSOCK is started when launching each VM.
+A VM gets no secrets unless they are granted.
 
-3. The `dicer-agent` service running in the guest VM connects to the host via VSOCK and synchronises secrets to the guest VM filesystem at `/run/slicer/secrets`.
-
-## Create secrets
-
-Create the `.secrets` directory if it does not exist and give it the correct permissions.
+## Create
 
 ```bash
-sudo mkdir .secrets
-# Ensure only root can read/write to the secrets folder.
-sudo chmod 700 .secrets
+# From stdin
+echo -n "my-api-key" | dicer secret create api-key
+
+# From a literal
+dicer secret create api-key --from-literal "my-api-key"
+
+# From a file
+dicer secret create tls-key --from-file ./server.key
 ```
 
-Create a new secret file:
+`--permissions` (default `0600`), `--uid` and `--gid` (default `0`) set the file in the guest. For a secret the default `ubuntu` user can read:
 
 ```bash
-echo "my-api-key" | sudo tee .secrets/api-key > /dev/null
+dicer secret create api-key --from-literal "my-api-key" --uid 1000 --gid 1000
 ```
 
-Permission and ownership are mapped 1:1 to the guest VM filesystem. Change permissions and ownership accordingly to manage who has access to secrets within the VM:
+Names that exist already are refused.
+
+## Grant to a VM
 
 ```bash
-sudo chmod 600 .secrets/api-key
-
-# Optionally change ownership
-sudo chown 1000:1000 .secrets/api-key
+dicer vm add vm --secret api-key --secret tls-key
 ```
 
-It is recommended to change the permission so only the owner can read/write and nobody else can access the secret.
-In the example above we changed the owner and group to 1000 which means the secret will be readable by the default user in the VM.
+`--secret` is repeatable and takes comma-separated names. In the API it is the `secrets` list of the create or fork request. `dicer vm fork` keeps the source VM's secrets unless `--secret` or `--no-secrets` is given.
 
-After launching a VM, the secrets will be available in the guest VM filesystem at `/run/slicer/secrets`.
-
-Laucnh a VM with the secrets from the example and list secrets:
+Inside the VM:
 
 ```bash
 ls -l /run/slicer/secrets/
 ```
 
-Should give an output similar to:
-
-```
-total 4
--rw------- 1 ubuntu ubuntu 11 Dec  8 11:12 api-key
-```
-
-## Managing Secrets with the CLI
-
-The `dicer secret` command provides a complete interface for managing secrets.
-
-> Note that the DicerVM API needs to be running to manage secrets using the CLI.
-
-### Create a secret
-
-To create a secret from stdin run:
-
-```bash
-echo "my secret value" | dicer secret create my-secret
-```
-
-Or pipe the value from a file instead:
-
-```bash
-cat /path/to/secret.txt | dicer secret create my-secret
-```
-
-Create a secret from a literal value:
-
-```bash
-dicer secret create my-secret --from-literal="my secret value"
-```
-
-Create a secret from a file:
-
-```bash
-dicer secret create my-secret --from-file=/path/to/secret.txt
-```
-
-Create a secret with custom permissions and ownership:
-
-```bash
-dicer secret create my-secret \
-  --from-file=/path/to/secret.txt \
-  --permissions=0600 \
-  --uid=1000 \
-  --gid=1000
-```
-
-Secrets can be assigned to specific users and groups using the `--uid` and `--gid` flags and permissions can be changed using the `--permissions` flag. This is useful when secrets need to be accessible by specific system users or services within the guest VM.
-
-By default secrets created using the CLI are owned by root and have permissions set to 0600.
-
-### List secrets
-
-View all secrets:
+## List, update and remove
 
 ```bash
 dicer secret list
+dicer secret list -v                     # size, permissions and ownership
+dicer secret update api-key --from-literal "new-value"
+dicer secret remove api-key
 ```
 
-Output:
+`update` needs a new value; ownership and permissions not given on the command line are kept. Values are never returned by the API.
 
-```
-NAME
-----
-my-secret
-```
-
-Use the `-v` flag to view more details like permissions and ownership:
-
-```bash
-dicer secret list -v
-```
-
-Output:
-
-```
-NAME                      SIZE       PERMISSIONS  UID      GID
-----                      ----       -----------  ---      ---
-my-secret                 11         0600         0        0
-```
-
-### Update a secret
-
-Update a secret from a file:
-
-```bash
-dicer secret update my-secret --from-file=/path/to/newsecret.txt
-```
-
-Update permissions and ownership:
-
-```bash
-dicer secret update my-secret \
-  --permissions=0644 \
-  --uid=1001 \
-  --gid=1001
-```
-
-### Remove a secret
-
-Remove a secret by name:
-
-```bash
-dicer secret remove my-secret
-```
-
-## Scoped secret access
-
-You might not always want to sync all secrets to every VM. DicerVM allows you to select which secrets should be synced when launching a VM using the CLI.
-
-For example, to make only the `my-secret` secret available but no other secrets run:
-
-```bash
-dicer vm launch --secret=my-secret
-```
-
-## Sync secrets after VM boot.
-
-If secrets have been added, updated or removed after a VM has been started, they can be re-synced by running the following command in the VM:
-
-```bash
-sudo dicer-agent secrets sync
-```
-
-## Guest VM Requirements
-
-The `dicer-agent` daemon must be running within the guest VM to support secrets. This is included as a default in the various supported images.
+After an update or removal, the daemon asks running VMs that were granted the secret to sync, so the file is rewritten or removed in them. `POST /vm/{hostname}/secrets/sync` triggers a sync for one VM.

@@ -216,10 +216,9 @@ See [Give your agent its own computer](/docs/getting-started/agent-computer), or
 `dicer shell`, `exec`, `cp` and `forward` do not use SSH. For tools that expect SSH, such as `rsync` or VS Code Remote SSH, the image runs an OpenSSH server. Add keys with one of these `dicer new` flags:
 
 - `--find-ssh-keys` (on by default): the public keys in `~/.ssh/*.pub`
-- `--github USERNAME`: the keys of a GitHub user
 - `--ssh-key KEY`: a key, or a path to a `.pub` file
 
-They are written to the config as `ssh_keys` or `github_user`. From the host:
+They are written to the config as `ssh_keys`. From the host:
 
 ```bash
 ssh ubuntu@192.168.137.2
