@@ -3,7 +3,7 @@ import { sidebar } from './sidebar.mts'
 
 export default defineConfig({
   title: 'DicerVM',
-  description: 'Open-source Firecracker microVM manager with a SlicerVM-compatible REST API',
+  description: 'Open-source replacement for the SlicerVM daemon: the same REST API, on Firecracker and containerd devmapper',
   lang: 'en-US',
   base: '/',
   cleanUrls: true,

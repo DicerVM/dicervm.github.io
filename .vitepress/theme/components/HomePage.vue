@@ -26,7 +26,12 @@ const agentSession: TermLine[] = [
   { kind: 'note', text: ' INFO Installing Codex in sbox-2' },
 ]
 
-const proxyCode = `# a client for the VM; it reaches nothing yet
+const proxyCode = `# dicer.yaml: an isolated host group with a proxy
+#   network: { mode: isolated, drop: ["0.0.0.0/0"] }
+#   proxy: {}
+sudo dicer up dicer.yaml
+
+# a client for the VM; it reaches nothing yet
 TOKEN=$(dicer proxy client create web-1)
 
 # the proxy adds the API key, the VM never sees it
@@ -82,12 +87,12 @@ const services = [
           <p class="kicker">MPL-2.0 &middot; Linux &middot; Firecracker</p>
           <h1>Open-source microVMs on Firecracker</h1>
           <p class="lede">
-            DicerVM runs Firecracker microVMs on a Linux host. Root filesystems are OCI images kept
-            in containerd's devmapper snapshotter. VMs are managed with the <code>dicer</code> CLI
-            or a REST API.
+            DicerVM is an open-source replacement for the SlicerVM daemon. It serves the same REST
+            API, so the SlicerVM Go and TypeScript SDKs work with it unchanged.
           </p>
           <p class="compat">
-            The API follows SlicerVM's, so the SlicerVM Go and TypeScript SDKs work as clients.
+            VMs run on Firecracker, with root filesystems in containerd's devmapper snapshotter,
+            and are managed with the <code>dicer</code> CLI or the API.
           </p>
           <div class="actions">
             <a class="btn primary" href="/docs/getting-started/install">Get started</a>
@@ -159,11 +164,12 @@ const services = [
     <section class="band">
       <div class="wrap split reverse">
         <div>
-          <p class="kicker mono">dicer proxy</p>
+          <p class="kicker mono">proxy: in dicer.yaml</p>
           <h2>Egress through an allow-list proxy</h2>
           <p class="intro">
-            The proxy runs on the host next to the daemon. With isolated networking and drop rules,
-            VMs can reach only the proxy, and the proxy forwards only what a rule allows.
+            The daemon runs the proxy itself, for each host group with a <code>proxy:</code> block.
+            With isolated networking and a drop rule, VMs can reach only the proxy, and the proxy
+            forwards only what a rule allows.
           </p>
           <dl class="facts">
             <dt>Deny by default</dt>
@@ -179,8 +185,8 @@ const services = [
             </dd>
             <dt>Audit mode</dt>
             <dd>
-              Logs the first request of a denied connection and answers 403 without sending it
-              upstream, to find out which paths a workload needs.
+              <code>mode: audit</code> logs the first request of a denied connection and answers
+              403 without sending it upstream, to find out which paths a workload needs.
             </dd>
             <dt>Transparent helper</dt>
             <dd>
