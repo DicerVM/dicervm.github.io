@@ -21,7 +21,7 @@ If the device is missing, enable virtualisation (VT-x or AMD-V) in the firmware,
 
 ## Build
 
-Building needs Rust 1.90 or newer, `protoc` (for the containerd gRPC bindings) and Node.js with `npx` (the firecracker crate converts the Firecracker API spec at build time).
+Building needs Rust 1.90 or newer and `protoc` (for the containerd gRPC bindings).
 
 ```bash
 git clone https://github.com/DicerVM/dicervm.git
