@@ -138,15 +138,15 @@ export const sidebar: DefaultTheme.SidebarItem[] = [
         "link": "/docs/proxy/overview"
       },
       {
-        "text": "Setup for Linux",
+        "text": "Setup",
         "link": "/docs/proxy/linux"
       },
       {
-        "text": "Secret Injection",
+        "text": "Secret injection",
         "link": "/docs/proxy/secret-injection"
       },
       {
-        "text": "Transparent Proxy Helper",
+        "text": "Guest helper",
         "link": "/docs/proxy/transparent"
       }
     ],

@@ -1,149 +1,130 @@
-<!-- TODO: rewrite for DicerVM -->
+# Setup
 
-# Setting up DicerVM Proxy on Linux
+The proxy runs inside the DicerVM daemon. Add a `proxy:` block to a host group in `dicer.yaml` and start the daemon with `dicer up`; there is no separate proxy process.
 
-On a Linux host, "dicer proxy" is an additional daemon that runs alongside DicerVM.
+The proxy is meant for host groups in isolated network mode, where a `drop` rule leaves the proxy as the only address VMs can reach. In bridge mode VMs have NAT to the internet and can go around the proxy.
 
-You will be responsible for starting and configuring the proxy and we recommend running it inside the same working folder as your DicerVM daemon.
+## Config
 
-For this guide, we'll assume there is one hostgroup with the name of `sbox`.
-
-We only recommend using `dicer proxy` with the `--net=isolated` networking options, with the following setup applied to your DicerVM's config.yaml:
+This guide uses one host group named `sbox`:
 
 ```yaml
 config:
   host_groups:
-  - name: sbox
-    count: 0
-    ca:
-      generate: true
-    network:
-      mode: isolated
-      drop: ["0.0.0.0/0"]
-      allow: ["192.168.222.1:3128", "192.168.222.1:3129"]
+    - name: sbox
+      count: 0
+      network:
+        mode: isolated
+        drop: ["0.0.0.0/0"]
+      proxy:
+        bind: 192.168.222.1
+        deny_cidrs: ["192.168.1.0/24"]
+  image: ghcr.io/dicervm/dicer-systemd:6.1-x86_64-latest
+  hypervisor: firecracker
+  api:
+    port: 8080
+    bind_address: 127.0.0.1
+    auth:
+      enabled: true
 ```
 
-In the above configuration, the "isolated" mode means that VMs cannot talk to each other and are created in their own network namespace. The `drop` rule blocks all outgoing traffic, and then the `allow` rule allows traffic to the proxy on the host.
+In isolated mode each VM has its own network namespace and VMs cannot reach each other. `drop: ["0.0.0.0/0"]` blocks all outgoing traffic. Because the lists restrict traffic, the daemon adds `192.168.222.1:3128` and `192.168.222.1:3129` to `allow`, so they need not be listed.
 
-You can generate a working config file with the following command:
+`dicer new` writes a config like this one:
 
 ```bash
-dicer new sbox --count=0 \
-  --graceful-shutdown=false \
-  --net=isolated \
-  --drop=0.0.0.0/0 \
-  --allow=192.168.222.1:3128 \
-  --allow=192.168.222.1:3129 \
-  --find-ssh-keys=false \
-  --ca \
-  --socket ./dicer.sock \
+dicer new sbox --count 0 \
+  --net isolated \
+  --drop 0.0.0.0/0 \
+  --proxy \
+  --proxy-deny-cidr 192.168.1.0/24 \
   > dicer.yaml
 ```
 
-We have bound the API to a UNIX socket, but if you need remote access, you could change this to a TCP port via `--api-bind=127.0.0.1` and `--api-port=8080`, then put a reverse proxy like Caddy in [front of the API](/docs/reference/api) in front of it to terminate TLS.
+`--proxy-bind` and `--proxy-mode strict|audit` set the other fields. `proxy: {}` takes every default.
 
-## Pre-generate a CA for the proxy and dicer
-
-```bash
-sudo dicer ca init --hostgroup sbox
-```
-
-This will write a private key and public certificate to `./.dicer/ca/sbox/`.
-
-## Bind address and dummy adapter setup
-
-Since there is no bridge or stable IP address for the proxy in "isolated" networking mode, bind the proxy to a host-only address that the isolated VMs are allowed to reach.
-
-On Linux, `dicer proxy up --bind` can set this up for you:
-
-* If `--bind` is a concrete IPv4 address, such as `192.168.222.1`, DicerVM checks whether a local adapter already owns it. If not, DicerVM creates or updates a per-IP dummy adapter with `192.168.222.1/32`.
-* If `--bind` is a CIDR, such as `192.168.222.1/24`, DicerVM creates or updates the per-IP dummy adapter with that exact prefix and then listens on `192.168.222.1`.
-* If the address already exists on another local adapter, DicerVM leaves networking alone and just binds the proxy listener.
-
-The automatic dummy adapter setup requires `CAP_NET_ADMIN`, so run the proxy with `sudo`.
-
-The generated adapter name is stable for the bind IP, so more than one proxy instance can run with different bind addresses.
-
-## Start dicer and the proxy
-
-You'll need two terminals for this process, or a tmux window split into two panes.
+## Start the daemon
 
 ```bash
-sudo dicer proxy up \
-    --hostgroup sbox \
-    --bind 192.168.222.1 \
-    --deny-cidr 192.168.1.0/24
+sudo dicer up dicer.yaml
 ```
 
-This will start the proxy on the host, and allow VMs to access it via the `192.168.222.1:3128` and `192.168.222.1:3129` ports.
+The daemon starts the proxies before it boots any VM and stops them when it exits. It fails to start when a proxy cannot bind its address or ports.
 
-One key setting is `--deny-cidr 192.168.1.0/24` - this blocks the proxy from contacting the local LAN range on the host. You may also wish to include other ranges here, including 127.0.0.1.
+A group with `proxy:` always gets `ca: {generate: true}`. The daemon loads or creates the group's CA in `/var/lib/dicer/ca/sbox`, issues the proxy's own certificate and the certificates it presents when it intercepts HTTPS, and installs the CA in each VM at boot. Inside the VM it is in the system trust store and in `/runner/ca.crt`; see [Custom Certificate Authority](/docs/reference/ca-trust).
 
-Now, start up DicerVM in the other terminal (`dicer.yaml` requires no argument, it's a default name):
+## Fields of `proxy:`
+
+* `bind`: an address, or ADDRESS/PREFIX. Default `192.168.222.1`. Each group needs its own. When no interface has the address, the daemon adds it to a dummy interface named `dpx` plus the address in hex (`dpxc0a8de01` for 192.168.222.1), as a /32 or with the given prefix, and deletes that interface when it stops. An address another interface already has, or a loopback address, is left alone.
+* `http_port` (default 3128) and `https_port` (default 3129). Both speak the HTTP proxy protocol. On the second the client first makes a TLS connection to the proxy, whose certificate is issued by the group CA for the bind address and every `sans` entry. `0` picks a free port.
+* `deny_cidrs`: addresses the proxy never connects to, whatever the rules say. The host name is resolved once and the proxy connects only to the addresses it checked. When unset, the list is 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, ::/128, ::1/128, fc00::/7, fe80::/10, ff00::/8 and the subnets of the host's own addresses at startup. An explicit list replaces the default; `[]` denies nothing.
+* `mode`: `strict` (default) or `audit`. See [strict and audit modes](/docs/proxy/overview#strict-and-audit-modes).
+* `trace`: log every stage of each connection at info level.
+* `sans`: extra names or addresses for the listener certificate.
+
+## Try it
+
+The client commands need the API token, which only root can read by default:
 
 ```bash
-sudo dicer up
+export DICER_TOKEN=$(sudo cat /var/lib/dicer/auth/token)
 ```
 
-For discovering the exact HTTPS paths a workload tries to reach before you create allow rules, see [strict and audit modes](/docs/proxy/overview#strict-and-audit-modes).
-
-## Test the setup in audit mode only
-
-The default is to deny all egress from the VM, and only allow access to the proxy. The proxy's default is also to deny all requests.
-
-Run the following to allow open Internet access, whilst logging requests:
-
-* Create a client for the proxy, and keep track of its token
-* Define an allow rule
-* Launch a VM and pass it the client's token, and have it make a HTTP request
+Create a client and allow it to reach one host:
 
 ```bash
-export DICER_URL="./dicer.sock"
-PROXY_TOKEN=$(dicer proxy client create audit-test)
-sudo dicer proxy allow audit-test --host '*'
+PROXY_TOKEN=$(dicer proxy client create test-1)
+dicer proxy allow test-1 --host www.wikipedia.org
 ```
 
-Then launch a VM:
+Launch a VM. It is named `sbox-1` when it is the group's first:
 
 ```bash
-# dicer vm launch --tag role=audit-test
-
-VM created
-  Hostname: sbox-1
+dicer vm add sbox --wait
 ```
 
-Execute a command without any proxy credentials, and see it blocked.
-
-Pass `--max-time` to `curl` so it fails fast instead of waiting on DNS retries:
+Without the proxy, the request fails:
 
 ```bash
-dicer vm exec sbox-1 -- curl -iSL --max-time 3 https://wikipedia.org
+dicer vm exec sbox-1 -- curl -sS --max-time 3 https://www.wikipedia.org
 ```
 
-You'll get an error about not being able to resolve DNS (`curl: (6) Could not resolve host: wikipedia.org`).
-
-Then execute a command with the proxy credentials, and see it pass through the proxy:
+Through the proxy, it succeeds:
 
 ```bash
 dicer vm exec \
-    --env HTTPS_PROXY="https://proxy:$PROXY_TOKEN@192.168.222.1:3129" \
-    sbox-1 -- curl -iSL https://wikipedia.org
+  --env HTTPS_PROXY="https://proxy:$PROXY_TOKEN@192.168.222.1:3129" \
+  sbox-1 -- curl -sSI https://www.wikipedia.org
 ```
 
-You'll see a redirect asking to go to www.wikipedia.org, which means it's working as designed.
-
-## Reset and rotate the CA
-
-Remove the generated CA and key file for the host group:
+A host without a rule gets `403`, and the daemon logs the decision:
 
 ```bash
-sudo rm -rf .dicer/ca/sbox
+dicer vm exec \
+  --env HTTPS_PROXY="https://proxy:$PROXY_TOKEN@192.168.222.1:3129" \
+  sbox-1 -- curl -sSI https://example.com
 ```
 
-Remove the proxy's leaf certificate and key file:
+```text
+deny client=test-1 method=CONNECT scheme=https host=example.com port=443 mode=strict reason=no-rule
+```
+
+`HTTP_PROXY=http://proxy:TOKEN@192.168.222.1:3128` works for plain `http://` URLs. Programs that do not use the system trust store need the CA file, for example `NODE_EXTRA_CA_CERTS=/runner/ca.crt` for Node.js.
+
+To route all of a VM's traffic through the proxy without setting variables, install the [guest helper](/docs/proxy/transparent).
+
+## Files
+
+The proxy keeps its state in `/var/lib/dicer/proxy` (mode 0700), or `<state-dir>/proxy` with `--state-dir`:
+
+* `state.json`: clients (as SHA-256 hashes of their tokens), secrets and rules, sealed with AES-256-GCM. The data key is random and stored encrypted with the master key.
+* `mk`: the master key, created on first start. If the state exists and the key is missing, the daemon refuses to start rather than create a new key.
+* `proxy-G.crt` and `proxy-G.key`: host group G's listener certificate. It is reissued when the CA or the names change, or when it expires within 7 days.
+
+To replace a group's CA, stop the daemon and run:
 
 ```bash
-sudo rm -rf proxy.cert proxy.key
+sudo dicer ca init --hostgroup sbox --force
 ```
 
-Then re-run the tutorial from the beginning.
+The listener certificate is reissued at the next start. VMs that already trust the old CA keep it until it is removed there.

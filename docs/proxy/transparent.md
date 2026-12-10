@@ -1,180 +1,167 @@
-<!-- TODO: rewrite for DicerVM -->
+# Guest helper
 
-# Transparent Proxy Helper
+`dicer-agent proxy` is the guest side of the egress proxy. Its transparent helper sends a VM's outbound TCP and DNS through the proxy without `HTTP_PROXY` settings, for programs that ignore them. It also provides tunnels to fixed destinations and a `connect` command for SSH.
 
-The most explicit way to use DicerVM Proxy is to use a `HTTP_PROXY` or `HTTPS_PROXY` environment variable when using programs that need Internet access from within the VM.
+## Requirements
 
-For when this becomes cumbersome, you can use the transparent proxy helper.
+* A host group in isolated mode whose rules leave only the proxy reachable, as in [Setup](/docs/proxy/linux).
+* The `iptables` package in the guest. The `dicer-systemd` image includes it.
+* For the DNS stub, `dns_servers: ["127.0.0.1"]` on the host group.
 
-Note: DicerVM on Linux may require the `sudo` command when talking to the API.
+```yaml
+config:
+  host_groups:
+    - name: sbox
+      count: 0
+      dns_servers: ["127.0.0.1"]
+      network:
+        mode: isolated
+        drop: ["0.0.0.0/0"]
+      proxy: {}
+```
 
-The transparent proxy helper uses iptables, so requires the regular non-min images. We will update the min image to be compatible in a future release.
+The helper verifies the proxy's TLS port against the guest trust store, which holds the group's CA after boot, plus `/runner/ca.crt`.
 
-## Pre-reqs
+## Install
 
-Set up "dicer proxy" using the instructions for [Linux](/docs/proxy/linux) or macOS - paying special attention to the DNS servers. Both most be set to `127.0.0.1` for this to work.
+As root in the VM, for example from userdata:
 
-The proxy server IP is fixed on macOS, and on Linux it can be changed:
+```bash
+dicer-agent proxy install 192.168.222.1 --token "$PROXY_TOKEN"
+```
 
-* Linux defaults to: `192.168.222.1`
-* macOS defaults to: `192.168.64.1`
+Options:
 
-## Example with apt-get update and install
+* `--https-port` (default 3129) and `--http-port` (default 3128)
+* `--dns=false` leaves DNS alone
 
-Start with a DicerVM config similar to [the Linux guide](/docs/proxy/linux), with the host group of `sbox` and the daemon already running.
+Without an address or `--token`, both are taken from `HTTPS_PROXY` or `HTTP_PROXY` in the environment. Running `install` again updates the settings and keeps the tunnels.
 
-We'll do the following:
+`install` stores its settings in `/etc/dicer-agent/proxy.json` (mode 0600) and starts `dicer-proxy-helper.service`, which is enabled for later boots. The helper:
 
-* Create a client for the proxy, and keep track of its token
-* Define restrictive allow rules that mean the client can only install apt packages from the Ubuntu archive.
-* Launch a VM and pass it the client's token, and have it install nginx through the proxy helper
+* adds a `DICER-PROXY` chain to the nat table's `OUTPUT` chain that redirects all outbound IPv4 TCP to itself, except traffic to loopback, to the proxy, to the guest's own addresses and to the subnets of its interfaces
+* for each redirected connection reads the original destination and takes the host name from the TLS SNI or the HTTP `Host` header, falling back to the destination IP when the client sends neither within 0.5 seconds. It then sends `CONNECT host:port` to the proxy's TLS port with the token and copies data both ways.
+* answers DNS on `127.0.0.1:53` by sending each query to `https://cloudflare-dns.com/dns-query` (DNS over HTTPS) through the proxy. DNS sent elsewhere on port 53 is redirected to it too. `/etc/resolv.conf` is set to `nameserver 127.0.0.1`, or a systemd-resolved drop-in is used when resolved manages it.
 
-Create a client and setup allow rules:
+`install` also writes the proxy, as `http://proxy:TOKEN@IP:3128`, to `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` in `/etc/environment`, to `/etc/apt/apt.conf.d/90dicer-proxy`, and, when Docker is installed, to the `proxies` key of `/etc/docker/daemon.json`. Restart Docker to apply it. These files are readable by every user in the VM, so any user can see the token.
+
+Other commands:
+
+* `dicer-agent proxy status [--json]`: the settings and whether the helper runs.
+* `dicer-agent proxy uninstall`: stops and removes the service and firewall rules, and restores `/etc/environment`, the apt and Docker settings and `/etc/resolv.conf`.
+
+## Example: install nginx through the proxy
+
+With the config above and the daemon running, create a client that can only use the DNS endpoint and the Ubuntu archive:
+
 ```bash
 PROXY_TOKEN=$(dicer proxy client create web-1)
 
 dicer proxy allow web-1 --host cloudflare-dns.com \
-    --method POST --path /dns-query
-dicer proxy allow web-1 --host archive.ubuntu.com  \
-    --method GET --path '/ubuntu/*'
+  --method POST --path /dns-query
+dicer proxy allow web-1 --host archive.ubuntu.com \
+  --method GET --path '/ubuntu/*'
 dicer proxy allow web-1 --host security.ubuntu.com \
-    --method GET --path '/ubuntu/*'
+  --method GET --path '/ubuntu/*'
 ```
 
-Create a userdata script to install the proxy helper and install nginx through it. Pick the tab that matches the host platform you're running DicerVM on:
-
-::: code-group
-
-```bash [Linux]
-cat > userdata.sh <<EOF
-#!/bin/bash
-set -eux
-
-/usr/local/bin/dicer-agent proxy install \
-    192.168.222.1 --token ${PROXY_TOKEN}
-
-DEBIAN_FRONTEND=noninteractive apt-get update -y
-DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
-EOF
-```
-
-```bash [macOS]
-cat > userdata.sh <<EOF
-#!/bin/bash
-set -eux
-
-/usr/local/bin/dicer-agent proxy install \
-    192.168.64.1 --token ${PROXY_TOKEN}
-
-DEBIAN_FRONTEND=noninteractive apt-get update -y
-DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
-EOF
-```
-
-:::
-
-Launch the VM, blocking until the userdata script has finished, then check the status of the nginx service and make a request to it:
+Write userdata that installs the helper, then nginx:
 
 ```bash
-VM=$(dicer vm launch sbox --userdata-file userdata.sh --wait-userdata --json | jq -r '.hostname')
+cat > userdata.sh <<EOF
+#!/bin/bash
+set -eux
+
+dicer-agent proxy install 192.168.222.1 --token ${PROXY_TOKEN}
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y nginx
+EOF
+```
+
+Launch a VM and wait for the userdata to finish:
+
+```bash
+VM=$(dicer vm add sbox --userdata-file userdata.sh --wait-userdata --quiet)
 
 dicer vm exec "$VM" -- systemctl is-active nginx
-dicer vm exec "$VM" -- curl -sS http://localhost | head -3
+dicer vm exec "$VM" -- curl -sS http://localhost
 ```
 
-The `dicer-agent proxy install` command needs root privileges, so if you want to install it outside of userdata, you need to run the command with `sudo`.
+The ubuntu archive mirrors are reached over plain HTTP, which the proxy checks like HTTPS requests.
 
-## Set up TCP tunnels to traverse the proxy
+## Tunnels
 
-The transparent helper redirects normal TCP traffic through the proxy, but you can also define a local tunnel. The agent opens a local port inside the VM and forwards it through DicerVM Proxy using CONNECT passthrough.
-
-The proxy must have an allow rule for the destination host and port with `--passthrough`.
-
-On the DicerVM host:
+A tunnel listens on a local address in the VM and carries each connection through the proxy to a fixed destination. For anything that is not HTTP or TLS, the proxy needs a passthrough rule:
 
 ```bash
-sudo dicer proxy allow build-1 \
-    --host db.internal.example.com \
-    --port 5432 \
-    --passthrough \
-    --url ./dicer.sock
+dicer proxy allow build-1 \
+  --host db.internal.example.com \
+  --port 5432 \
+  --passthrough
 ```
 
-Then inside the VM:
+In the VM:
 
 ```bash
 sudo dicer-agent proxy tunnel add pg \
-    --listen 127.0.0.1:5432 \
-    db.internal.example.com:5432
-```
-
-Then you can connect with i.e. `psql`:
-
-```bash
+  --listen 127.0.0.1:5432 \
+  db.internal.example.com:5432
 psql -h 127.0.0.1 -p 5432
 ```
 
-Tunnels can be managed with:
+`sudo dicer-agent proxy tunnel list` and `sudo dicer-agent proxy tunnel remove NAME` manage tunnels. They are saved in the helper's settings and served by the running helper.
 
-* `sudo dicer-agent proxy tunnel list` to list tunnels
-* `sudo dicer-agent proxy tunnel remove NAME` to remove a tunnel
+## SSH
 
-## Forward SSH through the proxy
-
-You can also forward SSH through the proxy by using dicer-agent proxy connect as a ProxyCommand, either inline or in ~/.ssh/config.
-
-The SSH host needs an allow rule for port 22 with `--passthrough`.
-
-On the DicerVM host:
+`dicer-agent proxy connect HOST:PORT` connects its standard input and output to HOST:PORT through the proxy, for use as an ssh `ProxyCommand`. Allow port 22 as passthrough:
 
 ```bash
-sudo dicer proxy allow build-1 \
-    --host bastion.internal.example.com \
-    --port 22 \
-    --passthrough \
-    --url ./dicer.sock
+dicer proxy allow build-1 \
+  --host bastion.internal.example.com \
+  --port 22 \
+  --passthrough
 ```
 
-Inside the VM:
+In the VM:
 
 ```bash
 ssh -o ProxyCommand='dicer-agent proxy connect %h:%p' \
-    user@bastion.internal.example.com
+  user@bastion.internal.example.com
 ```
 
 Or in `~/.ssh/config`:
 
 ```
-  Host bastion
-      HostName bastion.internal.example.com
-      User user
-      ProxyCommand dicer-agent proxy connect %h:%p
+Host bastion
+    HostName bastion.internal.example.com
+    User user
+    ProxyCommand dicer-agent proxy connect %h:%p
 ```
 
-Then you can connect to the SSH host via `ssh user@bastion.internal.example.com`.
+Root reads the helper's settings file directly. Other users go through the helper's socket, `/run/dicer-proxy-helper.sock`, so the helper must be running.
 
-## Caveats for Docker
+## Docker
 
-The transparent proxy helper is compatible with Docker, however there are some limitations, which are not specific to DicerVM Proxy itself.
-
-Container images use their own root filesystems and userspace, so the CA injection performed by DicerVM is not available to them out of the box.
-
-Image pulling should just work, because the helper sets up `/etc/docker/daemon.json` with the proxy configuration.
-
-But for builds, you will need to add the CA certificate at `/runner/ca.crt` into any base images that need to use the Internet.
-
-I.e. to install nginx, you could use the following Dockerfile:
+Image pulls go through the proxy once Docker has been restarted after `install`. Containers do not see the guest's trust store, so builds that connect through the proxy need the CA in the image:
 
 ```Dockerfile
-FROM ubuntu:22.04
+FROM ubuntu:24.04
 
-COPY /runner/ca.crt /usr/local/share/ca-certificates/dicer-ca.crt
-RUN update-ca-certificates
-
-RUN apt-get update -y
+COPY ca.crt /usr/local/share/ca-certificates/dicer-ca.crt
+RUN apt-get update -y && apt-get install -y ca-certificates && update-ca-certificates
 RUN apt-get install -y nginx
 
 CMD ["nginx", "-g", "daemon off;"]
 ```
 
-Without the step to update the CA certificates, the build will fail with a certificate error.
+Copy `/runner/ca.crt` into the build context as `ca.crt` first.
+
+## Differences from SlicerVM's helper
+
+* All outbound TCP is redirected, not only ports 80 and 443.
+* Only IPv4 is redirected; DicerVM guests have no IPv6 route.
+* The DNS stub is on by default.
+* `HTTP(S)_PROXY`, apt and Docker get the plain HTTP port with the token, not the TLS port, as some clients do not support HTTPS proxies.
+* The helper is also reachable as `slicer-agent proxy`.
